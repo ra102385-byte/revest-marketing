@@ -1,0 +1,261 @@
+import type { Hono } from "hono";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { db } from "../../db/index.js";
+import { activities, activityTypes, auditLog } from "../../db/schema.js";
+import { currentUser, str, type Env, type SessionUser } from "./auth.js";
+import { CITY_BIRTHDAYS } from "./birthdays.js";
+
+export const STORES = ["Revest Maringá", "Revest Sarandi", "Revest Pvaí", "Revest Porto", "RED", "ATELIER", "E-commerce"];
+const RECURRENCES = ["none", "yearly"];
+const BIRTHDAY_TYPE = "Aniversários Cidades";
+
+type Change = { field: string; from: string; to: string };
+
+const isoDate = (v: unknown): string | null => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v ? null : v;
+};
+const brDate = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "");
+const list = (v: unknown, max: number, allowed?: string[]) => {
+  if (!Array.isArray(v)) return [];
+  const out = [...new Set(v.map((x) => str(x, 60)).filter(Boolean))].slice(0, max);
+  return allowed ? out.filter((x) => allowed.includes(x)) : out;
+};
+const show = (v: string | null | undefined) => (v && v.length ? v : "(vazio)");
+
+async function log(user: SessionUser, action: string, entity: string, entityName: string, changes: Change[] = []) {
+  await db.insert(auditLog).values({ userId: user.id, userName: user.name, action, entity, entityName, changes });
+}
+
+/** Algum aniversário (MM-DD) da atividade anual cai entre from e to? */
+function yearlyInRange(date: string, from: string, to: string) {
+  for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+    const occ = `${y}${date.slice(4)}`;
+    if (occ >= from && occ <= to) return true;
+  }
+  return false;
+}
+
+async function importBirthdays(user: SessionUser, rows: { city: string; day: number; month: number }[]) {
+  const [type] = await db.select().from(activityTypes).where(eq(activityTypes.name, BIRTHDAY_TYPE));
+  const typeId =
+    type?.id ?? (await db.insert(activityTypes).values({ name: BIRTHDAY_TYPE, color: "#c026d3" }).returning())[0].id;
+
+  const existing = await db.select({ title: activities.title, date: activities.date }).from(activities).where(eq(activities.typeId, typeId));
+  const seen = new Set(existing.map((e) => `${e.title}|${e.date.slice(5)}`));
+
+  const toInsert: (typeof activities.$inferInsert)[] = [];
+  for (const r of rows) {
+    const mm = String(r.month).padStart(2, "0");
+    const dd = String(r.day).padStart(2, "0");
+    const title = `Aniversário de ${r.city}`;
+    if (seen.has(`${title}|${mm}-${dd}`)) continue;
+    seen.add(`${title}|${mm}-${dd}`);
+    // ano-base 2000 (bissexto); a repetição anual cuida do resto
+    toInsert.push({ title, typeId, date: `2000-${mm}-${dd}`, recurrence: "yearly", createdBy: user.name });
+  }
+  for (let i = 0; i < toInsert.length; i += 200) await db.insert(activities).values(toInsert.slice(i, i + 200));
+  if (toInsert.length) await log(user, "importou", "atividade", `${toInsert.length} aniversários de cidades`);
+  return { added: toInsert.length, skipped: rows.length - toInsert.length };
+}
+
+export function calendarRoutes(app: Hono<Env>) {
+  app.get("/calendar/stores", (c) => c.json(STORES));
+
+  /* ----- Tipos ----- */
+
+  app.get("/calendar/types", async (c) => c.json(await db.select().from(activityTypes).orderBy(activityTypes.id)));
+
+  app.post("/calendar/types", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const name = str(body.name, 60);
+    const color = str(body.color, 9);
+    if (!name) return c.json({ error: "Informe o nome do tipo." }, 400);
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) return c.json({ error: "Escolha uma cor válida." }, 400);
+    const [dup] = await db.select({ id: activityTypes.id }).from(activityTypes).where(sql`lower(${activityTypes.name}) = ${name.toLowerCase()}`);
+    if (dup) return c.json({ error: "Já existe um tipo com esse nome." }, 409);
+    const [created] = await db.insert(activityTypes).values({ name, color: color.toLowerCase() }).returning();
+    await log(currentUser(c), "criou", "tipo", name, [{ field: "Cor", from: "(vazio)", to: color }]);
+    return c.json(created, 201);
+  });
+
+  app.patch("/calendar/types/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => ({}));
+    const [before] = await db.select().from(activityTypes).where(eq(activityTypes.id, id));
+    if (!before) return c.json({ error: "Tipo não encontrado." }, 404);
+    const name = body.name !== undefined ? str(body.name, 60) : before.name;
+    const color = body.color !== undefined ? str(body.color, 9).toLowerCase() : before.color;
+    if (!name) return c.json({ error: "Informe o nome do tipo." }, 400);
+    if (!/^#[0-9a-f]{6}$/.test(color)) return c.json({ error: "Escolha uma cor válida." }, 400);
+    const [updated] = await db.update(activityTypes).set({ name, color }).where(eq(activityTypes.id, id)).returning();
+    const changes: Change[] = [];
+    if (name !== before.name) changes.push({ field: "Nome", from: before.name, to: name });
+    if (color !== before.color) changes.push({ field: "Cor", from: before.color, to: color });
+    if (changes.length) await log(currentUser(c), "editou", "tipo", name, changes);
+    return c.json(updated);
+  });
+
+  app.delete("/calendar/types/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const [type] = await db.select().from(activityTypes).where(eq(activityTypes.id, id));
+    if (!type) return c.json({ error: "Tipo não encontrado." }, 404);
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(activities).where(eq(activities.typeId, id));
+    if (n > 0) return c.json({ error: `Este tipo tem ${n} atividade(s). Mude ou exclua essas atividades antes de apagar o tipo.` }, 409);
+    await db.delete(activityTypes).where(eq(activityTypes.id, id));
+    await log(currentUser(c), "excluiu", "tipo", type.name);
+    return c.json({ ok: true });
+  });
+
+  /* ----- Atividades ----- */
+
+  app.get("/calendar/activities", async (c) => {
+    const from = isoDate(c.req.query("from"));
+    const to = isoDate(c.req.query("to"));
+    if (!from || !to) return c.json({ error: "Informe o período (from e to)." }, 400);
+    const all = await db.select().from(activities);
+    return c.json(
+      all.filter((a) =>
+        a.recurrence === "yearly" ? yearlyInRange(a.date, from, to) : a.date <= to && (a.endDate ?? a.date) >= from,
+      ),
+    );
+  });
+
+  const parseActivity = async (body: any) => {
+    const title = str(body.title, 160);
+    const date = isoDate(body.date);
+    const endRaw = body.endDate ? isoDate(body.endDate) : null;
+    const typeId = Number(body.typeId);
+    if (!title) return { error: "Informe o título da atividade." };
+    if (!date) return { error: "Informe uma data válida." };
+    if (body.endDate && !endRaw) return { error: "Data final inválida." };
+    if (endRaw && endRaw < date) return { error: "A data final não pode ser anterior à inicial." };
+    const [type] = Number.isInteger(typeId) ? await db.select().from(activityTypes).where(eq(activityTypes.id, typeId)) : [];
+    if (!type) return { error: "Escolha o tipo da atividade." };
+    const recurrence = RECURRENCES.includes(body.recurrence) ? body.recurrence : "none";
+    return {
+      type,
+      values: {
+        title,
+        typeId,
+        date,
+        endDate: endRaw && endRaw !== date && recurrence === "none" ? endRaw : null,
+        recurrence,
+        stores: list(body.stores, 20, STORES),
+        responsibles: list(body.responsibles, 20),
+        notes: str(body.notes, 4000),
+      },
+    };
+  };
+
+  app.post("/calendar/activities", async (c) => {
+    const user = currentUser(c);
+    const parsed = await parseActivity(await c.req.json().catch(() => ({})));
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    const [created] = await db.insert(activities).values({ ...parsed.values, createdBy: user.name }).returning();
+    await log(user, "criou", "atividade", created.title, [
+      { field: "Tipo", from: "(vazio)", to: parsed.type.name },
+      { field: "Data", from: "(vazio)", to: brDate(created.date) },
+    ]);
+    return c.json(created, 201);
+  });
+
+  app.patch("/calendar/activities/:id", async (c) => {
+    const user = currentUser(c);
+    const id = Number(c.req.param("id"));
+    const body = await c.req.json().catch(() => ({}));
+    const [before] = await db.select().from(activities).where(eq(activities.id, id));
+    if (!before) return c.json({ error: "Atividade não encontrada." }, 404);
+
+    /* Marcar/desmarcar uma ocorrência como concluída */
+    if (body.done) {
+      const date = isoDate(body.done.date);
+      if (!date) return c.json({ error: "Data inválida." }, 400);
+      const value = !!body.done.value;
+      const doneDates = value ? [...new Set([...before.doneDates, date])] : before.doneDates.filter((d) => d !== date);
+      const [updated] = await db.update(activities).set({ doneDates }).where(eq(activities.id, id)).returning();
+      const label = before.recurrence === "yearly" ? `Concluída em ${brDate(date)}` : "Concluída";
+      await log(user, "editou", "atividade", before.title, [{ field: label, from: value ? "(vazio)" : "Sim", to: value ? "Sim" : "(vazio)" }]);
+      return c.json(updated);
+    }
+
+    const parsed = await parseActivity({ ...before, ...body });
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    const v = parsed.values;
+    const [oldType] = await db.select().from(activityTypes).where(eq(activityTypes.id, before.typeId));
+    const changes: Change[] = [];
+    const diff = (field: string, from: string, to: string) => from !== to && changes.push({ field, from: show(from), to: show(to) });
+    diff("Título", before.title, v.title);
+    diff("Tipo", oldType?.name ?? "", parsed.type.name);
+    diff("Data", brDate(before.date), brDate(v.date));
+    diff("Data final", brDate(before.endDate), brDate(v.endDate));
+    diff("Repetição", before.recurrence === "yearly" ? "Todo ano" : "", v.recurrence === "yearly" ? "Todo ano" : "");
+    diff("Lojas", before.stores.join(", "), v.stores.join(", "));
+    diff("Responsáveis", before.responsibles.join(", "), v.responsibles.join(", "));
+    diff("Observações", before.notes, v.notes);
+    if (!changes.length) return c.json(before);
+
+    const [updated] = await db.update(activities).set({ ...v, updatedAt: new Date() }).where(eq(activities.id, id)).returning();
+    await log(user, "editou", "atividade", updated.title, changes);
+    return c.json(updated);
+  });
+
+  app.delete("/calendar/activities/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const [before] = await db.select().from(activities).where(eq(activities.id, id));
+    if (!before) return c.json({ error: "Atividade não encontrada." }, 404);
+    await db.delete(activities).where(eq(activities.id, id));
+    await log(currentUser(c), "excluiu", "atividade", before.title, [{ field: "Data", from: brDate(before.date), to: "(vazio)" }]);
+    return c.json({ ok: true });
+  });
+
+  /* ----- Aniversários de cidades ----- */
+
+  app.post("/calendar/birthdays/seed", async (c) => {
+    const rows = CITY_BIRTHDAYS.map(([city, , dm]) => ({ city, day: Number(dm.slice(0, 2)), month: Number(dm.slice(3, 5)) }));
+    return c.json(await importBirthdays(currentUser(c), rows));
+  });
+
+  /** Importa linhas "Cidade;UF;DD/MM" (ou "Cidade;DD/MM", ou separadas por vírgula/tab). */
+  app.post("/calendar/birthdays/import", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const text = typeof body.text === "string" ? body.text.slice(0, 200_000) : "";
+    const rows: { city: string; day: number; month: number }[] = [];
+    const invalid: string[] = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const m = line.match(/(\d{1,2})\s*[\/-]\s*(\d{1,2})(?:\s*[\/-]\s*\d{2,4})?\s*$/);
+      const parts = line.split(/[;\t,]/).map((p) => p.trim());
+      const city = parts[0]?.replace(/^Anivers[áa]rio de\s+/i, "");
+      const day = m ? Number(m[1]) : 0;
+      const month = m ? Number(m[2]) : 0;
+      if (!city || !m || day < 1 || day > 31 || month < 1 || month > 12 || !isoDate(`2000-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`)) {
+        invalid.push(line.slice(0, 60));
+        continue;
+      }
+      rows.push({ city, day, month });
+    }
+    if (!rows.length) return c.json({ error: "Nenhuma linha válida. Use o formato: Cidade;UF;DD/MM", invalid }, 400);
+    return c.json({ ...(await importBirthdays(currentUser(c), rows)), invalid });
+  });
+
+  /* ----- Histórico ----- */
+
+  app.get("/calendar/history", async (c) => {
+    const user = str(c.req.query("user"), 80);
+    const before = Number(c.req.query("before"));
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 50, 1), 200);
+    const conds = [];
+    if (user) conds.push(eq(auditLog.userName, user));
+    if (Number.isInteger(before) && before > 0) conds.push(lt(auditLog.id, before));
+    const rows = await db
+      .select()
+      .from(auditLog)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
+      .limit(limit + 1);
+    return c.json({ items: rows.slice(0, limit), hasMore: rows.length > limit });
+  });
+}

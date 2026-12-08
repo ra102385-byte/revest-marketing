@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from "react";
+import { Camera, ImagePlus, Trash2 } from "lucide-react";
+import { ANGLES, type Angle } from "../lib";
+
+export type PendingPhoto = { key: string; file: File; url: string; angle: Angle };
+
+const DEFAULT_ORDER: Angle[] = ["frente", "lateral_direita", "traseira", "lateral_esquerda", "teto"];
+
+export function PhotoPicker({
+  photos,
+  onChange,
+  disabled,
+  progress,
+  showAngle = true,
+  hint = "ou escolha várias de uma vez — frente, laterais, traseira e detalhes",
+}: {
+  photos: PendingPhoto[];
+  onChange: (p: PendingPhoto[]) => void;
+  disabled?: boolean;
+  progress?: Record<string, "uploading" | "done" | "error">;
+  showAngle?: boolean;
+  hint?: string;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function add(files: FileList | File[] | null) {
+    if (!files) return;
+    const images = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    const next = images.map((file, i) => ({
+      key: `${Date.now()}-${i}-${file.name}`,
+      file,
+      url: URL.createObjectURL(file),
+      angle: DEFAULT_ORDER[photos.length + i] ?? ("detalhe" as Angle),
+    }));
+    onChange([...photos, ...next]);
+  }
+
+  function remove(key: string) {
+    const p = photos.find((x) => x.key === key);
+    if (p) URL.revokeObjectURL(p.url);
+    onChange(photos.filter((x) => x.key !== key));
+  }
+
+  return (
+    <div className="picker">
+      <div
+        className={`dropzone ${dragging ? "dropzone-active" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (!disabled) add(e.dataTransfer.files);
+        }}
+      >
+        <ImagePlus size={28} strokeWidth={1.6} />
+        <div>
+          <strong>Arraste as fotos aqui</strong>
+          <span>{hint}</span>
+        </div>
+        <div className="dropzone-actions">
+          <button type="button" className="btn btn-dark btn-sm" disabled={disabled} onClick={() => inputRef.current?.click()}>
+            <ImagePlus size={16} /> Escolher fotos
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => cameraRef.current?.click()}>
+            <Camera size={16} /> Câmera
+          </button>
+        </div>
+        <input ref={inputRef} type="file" accept="image/*" multiple hidden onChange={(e) => (add(e.target.files), (e.target.value = ""))} />
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (add(e.target.files), (e.target.value = ""))} />
+      </div>
+
+      {photos.length > 0 && (
+        <ul className="pending-grid">
+          {photos.map((p) => (
+            <li key={p.key} className={`pending pending-${progress?.[p.key] ?? "idle"}`}>
+              <img src={p.url} alt="" />
+              {progress?.[p.key] && (
+                <span className="pending-status">
+                  {progress[p.key] === "uploading" ? "Enviando…" : progress[p.key] === "done" ? "Enviada" : "Falhou"}
+                </span>
+              )}
+              <div className="pending-bar">
+                {showAngle ? (
+                <select
+                  value={p.angle}
+                  disabled={disabled}
+                  onChange={(e) => onChange(photos.map((x) => (x.key === p.key ? { ...x, angle: e.target.value as Angle } : x)))}
+                  aria-label="Ângulo da foto"
+                >
+                  {ANGLES.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+                ) : (
+                  <span className="pending-name">{p.file.name}</span>
+                )}
+                <button type="button" className="icon-btn icon-btn-sm" disabled={disabled} onClick={() => remove(p.key)} aria-label="Remover foto">
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Envia as fotos em sequência, atualizando o progresso de cada uma. Retorna quantas falharam. */
+export async function uploadAll(
+  inspectionId: number,
+  photos: PendingPhoto[],
+  upload: (id: number, f: File, a: Angle) => Promise<unknown>,
+  setProgress: (fn: (p: Record<string, "uploading" | "done" | "error">) => Record<string, "uploading" | "done" | "error">) => void,
+) {
+  let failed = 0;
+  for (const p of photos) {
+    setProgress((s) => ({ ...s, [p.key]: "uploading" }));
+    try {
+      await upload(inspectionId, p.file, p.angle);
+      setProgress((s) => ({ ...s, [p.key]: "done" }));
+    } catch {
+      failed++;
+      setProgress((s) => ({ ...s, [p.key]: "error" }));
+    }
+  }
+  return failed;
+}

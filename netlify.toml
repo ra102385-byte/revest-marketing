@@ -1,0 +1,90 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+# Netlify Dev: sobe o Vite como servidor de desenvolvimento (sem isso ele roda "npm run build" e encerra)
+[dev]
+  framework = "#custom"
+  command = "npx vite --port 5173"
+  targetPort = 5173
+  port = 8889
+  autoLaunch = false
+
+# Rotas do app (SPA) — escopadas para não engolir /api/*
+[[redirects]]
+  from = "/veiculos/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/materiais"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/materiais/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/brindes"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/brindes/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/comunicacao-visual"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/comunicacao-visual/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/consumiveis"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/consumiveis/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/estruturas"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/estruturas/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/ferramentas"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/ferramentas/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/calendario"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/retirada"
+  to = "/index.html"
+  status = 200

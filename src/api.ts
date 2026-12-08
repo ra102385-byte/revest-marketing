@@ -1,0 +1,212 @@
+import type { Angle, Condition, MaterialCategory, MaterialCondition, SectionKey } from "./lib";
+import { compressImage } from "./lib";
+
+export type Vehicle = {
+  id: number;
+  plate: string;
+  model: string;
+  unit: string;
+  driver: string;
+  notes: string;
+  createdAt: string;
+};
+
+export type VehicleSummary = Vehicle & {
+  inspectionCount: number;
+  latestInspection: { id: number; condition: Condition; inspectedAt: string; photoCount: number } | null;
+  coverPhotoIds: number[];
+};
+
+export type Photo = { id: number; angle: Angle; createdAt: string };
+
+export type Inspection = {
+  id: number;
+  vehicleId: number;
+  condition: Condition;
+  inspector: string;
+  notes: string;
+  inspectedAt: string;
+  createdAt: string;
+  photos: Photo[];
+};
+
+export type VehicleDetail = Vehicle & { inspections: Inspection[] };
+
+export type Material = {
+  id: number;
+  section: SectionKey;
+  name: string;
+  category: MaterialCategory;
+  condition: MaterialCondition;
+  quantity: number;
+  location: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type MaterialSummary = Material & {
+  photoCount: number;
+  coverPhotoIds: number[];
+  /** Só nas abas com vistoria (Comunicação visual). */
+  inspectionCount: number;
+  latestInspection: { id: number; condition: MaterialCondition; inspectedAt: string; photoCount: number } | null;
+};
+export type MaterialPhoto = { id: number; createdAt: string };
+export type MaterialInspection = {
+  id: number;
+  materialId: number;
+  condition: MaterialCondition;
+  inspector: string;
+  notes: string;
+  inspectedAt: string;
+  createdAt: string;
+  photos: MaterialPhoto[];
+};
+export type MaterialDetail = Material & { photos: MaterialPhoto[]; inspections: MaterialInspection[] };
+export type MaterialInspectionInput = { condition: MaterialCondition; inspector: string; notes: string; inspectedAt: string };
+export type MaterialInput = Pick<Material, "name" | "category" | "condition" | "quantity" | "location" | "notes"> & { section?: SectionKey };
+
+export type Movement = {
+  id: number;
+  type: "entrada" | "saida";
+  quantity: number;
+  balanceAfter: number;
+  person: string;
+  notes: string;
+  source: "app" | "qr";
+  createdAt: string;
+};
+export type MovementInput = { type: "entrada" | "saida"; quantity: number; person: string; notes: string };
+export type PublicItem = { id: number; name: string; section: SectionKey; quantity: number };
+
+export type AppUser = { id: number; name: string; username: string };
+export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
+
+export type ActivityType = { id: number; name: string; color: string; createdAt: string };
+export type Recurrence = "none" | "yearly";
+export type Activity = {
+  id: number;
+  title: string;
+  typeId: number;
+  date: string;
+  endDate: string | null;
+  recurrence: Recurrence;
+  stores: string[];
+  responsibles: string[];
+  notes: string;
+  doneDates: string[];
+  createdBy: string;
+};
+export type ActivityInput = {
+  title: string;
+  typeId: number;
+  date: string;
+  endDate: string | null;
+  recurrence: Recurrence;
+  stores: string[];
+  responsibles: string[];
+  notes: string;
+};
+export type AuditEntry = {
+  id: number;
+  userName: string;
+  action: "criou" | "editou" | "excluiu" | "importou";
+  entity: "atividade" | "tipo";
+  entityName: string;
+  changes: { field: string; from: string; to: string }[];
+  createdAt: string;
+};
+
+export type VehicleInput = Pick<Vehicle, "plate" | "model" | "unit" | "driver" | "notes">;
+export type InspectionInput = { condition: Condition; inspector: string; notes: string; inspectedAt: string };
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.startsWith("/api/auth/")) window.dispatchEvent(new Event("auth:expired"));
+  if (!res.ok) throw new Error(data?.error ?? `Erro ${res.status}`);
+  return data as T;
+}
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const api = {
+  listVehicles: () => request<VehicleSummary[]>("/api/vehicles"),
+  getVehicle: (id: number) => request<VehicleDetail>(`/api/vehicles/${id}`),
+  createVehicle: (input: VehicleInput) => request<Vehicle>("/api/vehicles", json("POST", input)),
+  updateVehicle: (id: number, input: Partial<VehicleInput>) => request<Vehicle>(`/api/vehicles/${id}`, json("PATCH", input)),
+  deleteVehicle: (id: number) => request(`/api/vehicles/${id}`, { method: "DELETE" }),
+  createInspection: (vehicleId: number, input: InspectionInput) =>
+    request<Inspection>(`/api/vehicles/${vehicleId}/inspections`, json("POST", input)),
+  deleteInspection: (id: number) => request(`/api/inspections/${id}`, { method: "DELETE" }),
+  deletePhoto: (id: number) => request(`/api/photos/${id}`, { method: "DELETE" }),
+  async uploadPhoto(inspectionId: number, file: File, angle: Angle) {
+    const blob = await compressImage(file);
+    const form = new FormData();
+    form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
+    form.append("angle", angle);
+    return request<Photo>(`/api/inspections/${inspectionId}/photos`, { method: "POST", body: form });
+  },
+
+  listMaterials: (section: SectionKey) => request<MaterialSummary[]>(`/api/materials?section=${section}`),
+  getMaterial: (id: number) => request<MaterialDetail>(`/api/materials/${id}`),
+  createMaterial: (input: MaterialInput) => request<Material>("/api/materials", json("POST", input)),
+  updateMaterial: (id: number, input: Partial<MaterialInput>) => request<Material>(`/api/materials/${id}`, json("PATCH", input)),
+  deleteMaterial: (id: number) => request(`/api/materials/${id}`, { method: "DELETE" }),
+  deleteMaterialPhoto: (id: number) => request(`/api/material-photos/${id}`, { method: "DELETE" }),
+  async uploadMaterialPhoto(materialId: number, file: File) {
+    const blob = await compressImage(file);
+    const form = new FormData();
+    form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
+    return request<MaterialPhoto>(`/api/materials/${materialId}/photos`, { method: "POST", body: form });
+  },
+
+  createMaterialInspection: (materialId: number, input: MaterialInspectionInput) =>
+    request<MaterialInspection>(`/api/materials/${materialId}/inspections`, json("POST", input)),
+  deleteMaterialInspection: (id: number) => request(`/api/material-inspections/${id}`, { method: "DELETE" }),
+  deleteInspectionPhoto: (id: number) => request(`/api/material-inspection-photos/${id}`, { method: "DELETE" }),
+  async uploadInspectionPhoto(inspectionId: number, file: File) {
+    const blob = await compressImage(file);
+    const form = new FormData();
+    form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
+    return request<MaterialPhoto>(`/api/material-inspections/${inspectionId}/photos`, { method: "POST", body: form });
+  },
+
+  listMovements: (materialId: number) => request<Movement[]>(`/api/materials/${materialId}/movements`),
+  createMovement: (materialId: number, input: MovementInput) =>
+    request<Movement>(`/api/materials/${materialId}/movements`, json("POST", input)),
+  publicItems: () => request<PublicItem[]>("/api/public/stock-items"),
+  publicMovement: (input: MovementInput & { materialId: number }) =>
+    request<Movement>("/api/public/stock-movements", json("POST", input)),
+
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+  login: (username: string, password: string) => request<AppUser>("/api/auth/login", json("POST", { username, password })),
+  setup: (input: { name: string; username: string; password: string }) => request<AppUser>("/api/auth/setup", json("POST", input)),
+  logout: () => request("/api/auth/logout", { method: "POST" }),
+  listUsers: () => request<AppUser[]>("/api/users"),
+  createUser: (input: { name: string; username: string; password: string }) => request<AppUser>("/api/users", json("POST", input)),
+  deleteUser: (id: number) => request(`/api/users/${id}`, { method: "DELETE" }),
+
+  calendarStores: () => request<string[]>("/api/calendar/stores"),
+  listTypes: () => request<ActivityType[]>("/api/calendar/types"),
+  createType: (input: { name: string; color: string }) => request<ActivityType>("/api/calendar/types", json("POST", input)),
+  updateType: (id: number, input: { name?: string; color?: string }) => request<ActivityType>(`/api/calendar/types/${id}`, json("PATCH", input)),
+  deleteType: (id: number) => request(`/api/calendar/types/${id}`, { method: "DELETE" }),
+  listActivities: (from: string, to: string) => request<Activity[]>(`/api/calendar/activities?from=${from}&to=${to}`),
+  createActivity: (input: ActivityInput) => request<Activity>("/api/calendar/activities", json("POST", input)),
+  updateActivity: (id: number, input: Partial<ActivityInput>) => request<Activity>(`/api/calendar/activities/${id}`, json("PATCH", input)),
+  setActivityDone: (id: number, date: string, value: boolean) =>
+    request<Activity>(`/api/calendar/activities/${id}`, json("PATCH", { done: { date, value } })),
+  deleteActivity: (id: number) => request(`/api/calendar/activities/${id}`, { method: "DELETE" }),
+  seedBirthdays: () => request<{ added: number; skipped: number }>("/api/calendar/birthdays/seed", { method: "POST" }),
+  importBirthdays: (text: string) =>
+    request<{ added: number; skipped: number; invalid: string[] }>("/api/calendar/birthdays/import", json("POST", { text })),
+  history: (user: string, before?: number) =>
+    request<{ items: AuditEntry[]; hasMore: boolean }>(
+      `/api/calendar/history?limit=40${user ? `&user=${encodeURIComponent(user)}` : ""}${before ? `&before=${before}` : ""}`,
+    ),
+};

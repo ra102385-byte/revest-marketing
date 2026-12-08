@@ -1,0 +1,171 @@
+export type Condition = "otimo" | "bom" | "regular" | "danificado" | "sem_plotagem";
+export type Angle = "frente" | "traseira" | "lateral_esquerda" | "lateral_direita" | "teto" | "detalhe" | "outro";
+
+export const CONDITIONS: { value: Condition; label: string; hint: string }[] = [
+  { value: "otimo", label: "Ótimo", hint: "Sem desgaste visível" },
+  { value: "bom", label: "Bom", hint: "Pequenos sinais de uso" },
+  { value: "regular", label: "Regular", hint: "Desbotado ou bordas soltando" },
+  { value: "danificado", label: "Danificado", hint: "Rasgos, bolhas ou partes faltando" },
+  { value: "sem_plotagem", label: "Sem plotagem", hint: "Veículo sem adesivação" },
+];
+
+export const ANGLES: { value: Angle; label: string }[] = [
+  { value: "frente", label: "Frente" },
+  { value: "traseira", label: "Traseira" },
+  { value: "lateral_esquerda", label: "Lateral esquerda" },
+  { value: "lateral_direita", label: "Lateral direita" },
+  { value: "teto", label: "Teto" },
+  { value: "detalhe", label: "Detalhe / avaria" },
+  { value: "outro", label: "Outro" },
+];
+
+export const conditionLabel = (c: string) => CONDITIONS.find((x) => x.value === c)?.label ?? c;
+export const angleLabel = (a: string) => ANGLES.find((x) => x.value === a)?.label ?? a;
+
+/** Imagem otimizada pelo Netlify Image CDN. */
+export const photoUrl = (id: number, w = 800, h?: number) =>
+  `/.netlify/images?url=${encodeURIComponent(`/api/photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
+export const photoOriginalUrl = (id: number) => `/api/photos/${id}`;
+
+export const formatDate = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+
+export const daysSince = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+
+export const relativeDays = (iso: string) => {
+  const d = daysSince(iso);
+  if (d <= 0) return "hoje";
+  if (d === 1) return "ontem";
+  if (d < 30) return `há ${d} dias`;
+  const m = Math.floor(d / 30);
+  if (m < 12) return `há ${m} ${m === 1 ? "mês" : "meses"}`;
+  const y = Math.floor(d / 365);
+  return `há ${y} ${y === 1 ? "ano" : "anos"}`;
+};
+
+/** Vistoria com mais de 90 dias é considerada atrasada. */
+export const OVERDUE_DAYS = 90;
+
+/** Redimensiona e comprime a foto no navegador antes do envio (máx. 1920px, JPEG). */
+export async function compressImage(file: File, maxSide = 1920, quality = 0.85): Promise<Blob> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions);
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file;
+  }
+}
+
+export function navigate(to: string) {
+  window.history.pushState({}, "", to);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.scrollTo({ top: 0 });
+}
+
+/* ---------- Inventário (materiais, brindes, ferramentas…) ---------- */
+
+export type MaterialCategory = "inflavel" | "tenda" | "lona" | "banner" | "display" | "painel_rodoviario" | "outro";
+export type MaterialCondition = "otimo" | "bom" | "regular" | "danificado";
+export type SectionKey = "materiais" | "brindes" | "ferramentas" | "estruturas" | "consumiveis" | "comunicacao_visual";
+
+export const ALL_CATEGORIES: { value: MaterialCategory; label: string }[] = [
+  { value: "inflavel", label: "Inflável" },
+  { value: "tenda", label: "Tenda" },
+  { value: "lona", label: "Lona" },
+  { value: "banner", label: "Banner / faixa" },
+  { value: "display", label: "Display / totem" },
+  { value: "painel_rodoviario", label: "Painel rodoviário" },
+  { value: "outro", label: "Outro" },
+];
+
+export type SectionConfig = {
+  key: SectionKey;
+  slug: string;
+  /** Nome na aba e nos títulos. */
+  label: string;
+  singular: string;
+  /** Categorias (tipos) da aba; vazio = a aba não tem tipos nem opção de ordenar. */
+  categories: MaterialCategory[];
+  /** Entrada/saída de quantidade, com histórico e QR Code. */
+  movements: boolean;
+  /** Usa estado de conservação. */
+  condition: boolean;
+  /** O estado vem de vistorias periódicas com fotos (como as plotagens), não de edição manual. */
+  inspections: boolean;
+  eyebrow: string;
+  headline: [string, string];
+  intro: string;
+  nameHint: string;
+  photoHint: string;
+};
+
+/** Em ordem alfabética (é a ordem das abas). Mantenha em sincronia com SECTIONS em netlify/server/index.ts. */
+export const SECTIONS: SectionConfig[] = [
+  {
+    key: "brindes", slug: "brindes", label: "Brindes", singular: "brinde", categories: [], movements: true, condition: false, inspections: false,
+    eyebrow: "Brindes", headline: ["Brindes no estoque,", "sempre contados."], intro: "Controle os brindes com entradas e saídas, saiba o saldo atual e quem retirou.",
+    nameHint: "Caneta personalizada, ecobag, chaveiro…", photoHint: "ou escolha várias de uma vez — o brinde, a embalagem, detalhes",
+  },
+  {
+    key: "comunicacao_visual", slug: "comunicacao-visual", label: "Comunicação visual", singular: "item", categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true,
+    eyebrow: "Comunicação visual", headline: ["Lonas e painéis,", "tudo catalogado."], intro: "Cadastre lonas e painéis rodoviários com fotos, medidas e onde estão guardados.",
+    nameHint: "Lona fachada Black Friday 6x3 m", photoHint: "ou escolha várias de uma vez — peça completa, detalhes, medidas",
+  },
+  {
+    key: "consumiveis", slug: "consumiveis", label: "Consumíveis", singular: "consumível", categories: [], movements: true, condition: false, inspections: false,
+    eyebrow: "Consumíveis", headline: ["Copos e guardanapos,", "sem faltar nos eventos."], intro: "Cadastre os consumíveis dos eventos e acompanhe o saldo a cada entrada e saída.",
+    nameHint: "Copo descartável 200 ml, guardanapo…", photoHint: "ou escolha várias de uma vez — o item e a embalagem",
+  },
+  {
+    key: "estruturas", slug: "estruturas", label: "Estruturas", singular: "estrutura", categories: [], movements: false, condition: true, inspections: false,
+    eyebrow: "Estruturas", headline: ["Bases e varetas,", "cada peça no seu lugar."], intro: "Controle bases de windbanner, varetas e outras estruturas, com fotos e estado de conservação.",
+    nameHint: "Base de windbanner, vareta de windbanner…", photoHint: "ou escolha várias de uma vez — peça montada, detalhes",
+  },
+  {
+    key: "ferramentas", slug: "ferramentas", label: "Ferramentas", singular: "ferramenta", categories: [], movements: false, condition: true, inspections: false,
+    eyebrow: "Ferramentas", headline: ["Alicates e furadeiras,", "à mão quando precisar."], intro: "Cadastre as ferramentas com fotos, estado e onde ficam guardadas.",
+    nameHint: "Furadeira, alicate, marreta, caixa de ferramentas…", photoHint: "ou escolha várias de uma vez — ferramenta, acessórios, maleta",
+  },
+  {
+    key: "materiais", slug: "materiais", label: "Materiais de MKT", singular: "material", categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false,
+    eyebrow: "Materiais de marketing", headline: ["Infláveis, tendas e lonas,", "tudo à vista."], intro: "Cadastre os materiais de marketing com fotos e saiba o que existe, onde está guardado e em que estado.",
+    nameHint: "Inflável boneco 6 m", photoHint: "ou escolha várias de uma vez — material montado, detalhes, embalagem",
+  },
+];
+
+export const sectionByKey = (k: string) => SECTIONS.find((s) => s.key === k) ?? SECTIONS[SECTIONS.length - 1];
+export const sectionBySlug = (slug: string) => SECTIONS.find((s) => s.slug === slug);
+
+/** Mantida para compatibilidade: categorias da aba de materiais. */
+export const MATERIAL_CATEGORIES = ALL_CATEGORIES.filter((c) => sectionByKey("materiais").categories.includes(c.value));
+
+export const MATERIAL_CONDITIONS: { value: MaterialCondition; label: string; hint: string }[] = [
+  { value: "otimo", label: "Ótimo", hint: "Como novo" },
+  { value: "bom", label: "Bom", hint: "Pequenos sinais de uso" },
+  { value: "regular", label: "Regular", hint: "Desgastado, mas utilizável" },
+  { value: "danificado", label: "Danificado", hint: "Precisa de reparo ou troca" },
+];
+
+export const categoryLabel = (c: string) => ALL_CATEGORIES.find((x) => x.value === c)?.label ?? c;
+
+export const materialPhotoUrl = (id: number, w = 800, h?: number) =>
+  `/.netlify/images?url=${encodeURIComponent(`/api/material-photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
+export const materialPhotoOriginalUrl = (id: number) => `/api/material-photos/${id}`;
+
+export const inspectionPhotoUrl = (id: number, w = 800, h?: number) =>
+  `/.netlify/images?url=${encodeURIComponent(`/api/material-inspection-photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
+export const inspectionPhotoOriginalUrl = (id: number) => `/api/material-inspection-photos/${id}`;
+
+export const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Comparador alfabético em português (ignora acentos e maiúsculas). */
+export const collator = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });

@@ -1,0 +1,56 @@
+/**
+ * Aniversários de cidades (dia/mês) já cadastrados pelo botão "Carregar aniversários".
+ * São apenas as cidades de que há certeza da data. O restante dos municípios do PR e de SP
+ * entra pela função "Importar lista" do calendário (cole "Cidade;UF;DD/MM", uma por linha).
+ * Formato: [cidade, UF, "DD/MM"]
+ */
+export const CITY_BIRTHDAYS: [string, "PR" | "SP", string][] = [
+  // Paraná
+  ["Curitiba", "PR", "29/03"],
+  ["Londrina", "PR", "10/12"],
+  ["Maringá", "PR", "10/05"],
+  ["Ponta Grossa", "PR", "15/08"],
+  ["Cascavel", "PR", "14/11"],
+  ["Foz do Iguaçu", "PR", "10/06"],
+  ["Paranavaí", "PR", "14/12"],
+  ["Apucarana", "PR", "28/01"],
+  ["Umuarama", "PR", "26/06"],
+  ["Guarapuava", "PR", "09/12"],
+  ["Toledo", "PR", "27/03"],
+  ["Paranaguá", "PR", "29/07"],
+  ["Campo Mourão", "PR", "10/10"],
+  ["Arapongas", "PR", "03/10"],
+  ["Cianorte", "PR", "26/07"],
+  ["Pato Branco", "PR", "14/11"],
+  ["Francisco Beltrão", "PR", "14/12"],
+  ["Colorado", "PR", "10/12"],
+  ["Altônia", "PR", "12/12"],
+  // São Paulo
+  ["São Paulo", "SP", "25/01"],
+  ["Campinas", "SP", "14/07"],
+  ["Santos", "SP", "26/01"],
+  ["Ribeirão Preto", "SP", "19/06"],
+  ["Sorocaba", "SP", "15/08"],
+  ["São José dos Campos", "SP", "27/07"],
+  ["Osasco", "SP", "19/02"],
+  ["Guarulhos", "SP", "08/12"],
+  ["Diadema", "SP", "08/12"],
+  ["Santo André", "SP", "08/04"],
+  ["São Bernardo do Campo", "SP", "20/08"],
+  ["Jundiaí", "SP", "14/12"],
+  ["Piracicaba", "SP", "01/08"],
+  ["Bauru", "SP", "01/08"],
+  ["São José do Rio Preto", "SP", "19/03"],
+  ["Presidente Prudente", "SP", "14/09"],
+  ["Marília", "SP", "04/04"],
+  ["Araçatuba", "SP", "02/12"],
+  ["Franca", "SP", "28/11"],
+  ["São Carlos", "SP", "04/11"],
+  ["Taubaté", "SP", "05/12"],
+  ["Mogi das Cruzes", "SP", "01/09"],
+  ["Limeira", "SP", "15/08"],
+  ["Praia Grande", "SP", "19/01"],
+  ["São Vicente", "SP", "22/01"],
+  ["Guarujá", "SP", "30/04"],
+  ["Araraquara", "SP", "22/08"],
+];
