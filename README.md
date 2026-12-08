@@ -45,7 +45,7 @@ npx drizzle-kit generate --name <descricao_da_mudanca>
 
 As migrações ficam em `netlify/database/migrations/` e são aplicadas automaticamente pela Netlify no deploy.
 
-## Próximos passos sugeridos
+## Próximos passos sugerido s
 
 - Comparação lado a lado de fotos entre vistorias
 - Exportação de relatório (PDF/CSV) da frota
