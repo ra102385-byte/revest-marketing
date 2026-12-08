@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, Boxes, Calendar, ClipboardCheck, ImagePlus, MapPin, Megaphone, Pencil, Trash2 } from "lucide-react";
-import { api, type MaterialDetail, type MaterialInspection, type MaterialPhoto, type Movement } from "../api";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, Boxes, Calendar, CalendarClock, CalendarPlus, ClipboardCheck, ImagePlus, MapPin, Megaphone, Pencil, Trash2 } from "lucide-react";
+import { api, type MaterialDetail, type MaterialInspection, type MaterialPhoto, type Movement, type Reservation } from "../api";
 import { ConditionBadge, EmptyState } from "../components/ui";
 import { AddMaterialPhotosModal, MaterialForm } from "../components/MaterialForm";
 import { AddInspectionPhotosModal, MaterialInspectionForm } from "../components/MaterialInspectionForm";
 import { Lightbox } from "../components/Lightbox";
 import { MovementModal } from "../components/MovementModal";
+import { ReservationModal } from "../components/ReservationModal";
 import { useToast } from "../components/toast";
 import {
   categoryLabel,
@@ -33,6 +34,7 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
   const [movements, setMovements] = useState<Movement[] | null>(null);
   const [moving, setMoving] = useState<"entrada" | "saida" | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [reserving, setReserving] = useState(false);
   const [addingTo, setAddingTo] = useState<number | null>(null);
   const [inspViewer, setInspViewer] = useState<{ inspection: MaterialInspection; index: number } | null>(null);
   const toast = useToast();
@@ -67,6 +69,18 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
       setViewer(null);
       toast("Foto excluída.");
       load();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  async function confirmReturn(r: Reservation) {
+    if (!confirm(`Confirmar o retorno de ${r.quantity} un de “${material?.name}” (${r.eventTitle || "evento"})? A quantidade volta ao estoque.`)) return;
+    try {
+      await api.returnReservation(r.id);
+      toast("Retorno confirmado. Quantidade devolvida ao estoque.");
+      load();
+      loadMovements();
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -113,6 +127,10 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
   const hasInspections = section.inspections;
   const [latest, ...history] = material.inspections ?? [];
   const overdue = !!latest && daysSince(latest.inspectedAt) > OVERDUE_DAYS;
+  const reservations = material.reservations ?? [];
+  const activeReservations = reservations.filter((r) => r.status === "reservado");
+  const reservedQty = activeReservations.reduce((n, r) => n + r.quantity, 0);
+  const needsReturn = activeReservations.some((r) => r.needsReturn);
 
   return (
     <>
@@ -127,6 +145,12 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             <h1>{material.name}</h1>
             <div className="meta">
               {section.condition && <ConditionBadge condition={hasInspections ? latest?.condition : material.condition} />}
+              {section.reservations && reservedQty > 0 && (
+                <span className={`badge ${needsReturn ? "badge-return" : "badge-reserved"}`}>
+                  {needsReturn ? <AlertTriangle size={14} /> : <CalendarClock size={14} />}
+                  {needsReturn ? "Precisa retornar" : "Reservado"}
+                </span>
+              )}
               <span>
                 <Boxes size={15} /> {material.quantity} unidade{material.quantity === 1 ? "" : "s"}{section.movements ? " em estoque" : ""}
               </span>
@@ -249,16 +273,55 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             <div className="stock-balance">
               <span className="stock-label">Saldo em estoque</span>
               <span className="stock-num">{material.quantity}</span>
+              {section.reservations && reservedQty > 0 && <span className="stock-reserved">+ {reservedQty} reservado{reservedQty === 1 ? "" : "s"} para eventos (fora do estoque)</span>}
             </div>
             <div className="stock-actions">
               <button className="btn btn-dark" onClick={() => setMoving("saida")} disabled={material.quantity === 0}>
                 <ArrowUpFromLine size={17} /> Registrar saída
               </button>
+              {section.reservations && (
+                <button className="btn btn-ghost" onClick={() => setReserving(true)} disabled={material.quantity === 0}>
+                  <CalendarPlus size={17} /> Reservar para evento
+                </button>
+              )}
               <button className="btn btn-primary" onClick={() => setMoving("entrada")}>
                 <ArrowDownToLine size={17} /> Registrar entrada
               </button>
             </div>
           </section>
+          {section.reservations && reservations.length > 0 && (
+            <>
+              <h2 className="section-title">
+                Reservas para eventos <span className="muted">({activeReservations.length} ativa{activeReservations.length === 1 ? "" : "s"})</span>
+              </h2>
+              <ul className="res-list">
+                {reservations.map((r) => (
+                  <li key={r.id} className={`res-item ${r.needsReturn ? "is-late" : ""} ${r.status === "devolvido" ? "is-done" : ""}`}>
+                    <div className="res-main">
+                      <strong>{r.eventTitle || "Evento removido"}</strong>
+                      <span className="muted">
+                        {formatDate(r.startDate + "T12:00:00")}
+                        {r.endDate !== r.startDate ? ` a ${formatDate(r.endDate + "T12:00:00")}` : ""} · {r.quantity} un · por {r.reservedBy || "—"}
+                      </span>
+                      {r.status === "devolvido" && r.returnedAt && (
+                        <span className="muted">
+                          Retorno confirmado em {formatDate(r.returnedAt)} por {r.returnedBy || "—"}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`badge ${r.status === "devolvido" ? "badge-none" : r.needsReturn ? "badge-return" : "badge-reserved"}`}>
+                      {r.status === "devolvido" ? "Devolvido" : r.needsReturn ? "Precisa retornar" : "Reservado"}
+                    </span>
+                    {r.status === "reservado" && (
+                      <button className={`btn btn-sm ${r.needsReturn ? "btn-primary" : "btn-ghost"}`} onClick={() => confirmReturn(r)}>
+                        Confirmar retorno
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <h2 className="section-title">
             Movimentações <span className="muted">({movements?.length ?? 0})</span>
           </h2>
@@ -339,6 +402,20 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             setAdding(false);
             failed ? toast(`${failed} foto(s) falharam no envio.`, "error") : toast("Fotos adicionadas.");
             load();
+          }}
+        />
+      )}
+      {reserving && (
+        <ReservationModal
+          materialId={material.id}
+          name={material.name}
+          balance={material.quantity}
+          onClose={() => setReserving(false)}
+          onSaved={() => {
+            setReserving(false);
+            toast("Reserva registrada.");
+            load();
+            loadMovements();
           }}
         />
       )}

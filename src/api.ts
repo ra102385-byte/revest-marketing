@@ -47,6 +47,9 @@ export type Material = {
 export type MaterialSummary = Material & {
   photoCount: number;
   coverPhotoIds: number[];
+  /** Só em Materiais de MKT: quantidade reservada para eventos e se há retorno atrasado. */
+  reservedQty: number;
+  needsReturn: boolean;
   /** Só nas abas com vistoria (Comunicação visual). */
   inspectionCount: number;
   latestInspection: { id: number; condition: MaterialCondition; inspectedAt: string; photoCount: number } | null;
@@ -62,7 +65,24 @@ export type MaterialInspection = {
   createdAt: string;
   photos: MaterialPhoto[];
 };
-export type MaterialDetail = Material & { photos: MaterialPhoto[]; inspections: MaterialInspection[] };
+export type Reservation = {
+  id: number;
+  materialId: number;
+  activityId: number | null;
+  eventTitle: string;
+  quantity: number;
+  startDate: string;
+  endDate: string;
+  status: "reservado" | "devolvido";
+  reservedBy: string;
+  returnedBy: string;
+  returnedAt: string | null;
+  createdAt: string;
+  /** Reservada e com a data final do evento já vencida, sem retorno confirmado. */
+  needsReturn: boolean;
+};
+export type ReservationInput = { activityId: number; quantity: number; startDate: string; endDate: string };
+export type MaterialDetail = Material & { photos: MaterialPhoto[]; inspections: MaterialInspection[]; reservations: Reservation[] };
 export type MaterialInspectionInput = { condition: MaterialCondition; inspector: string; notes: string; inspectedAt: string };
 export type MaterialInput = Pick<Material, "name" | "category" | "condition" | "quantity" | "location" | "notes"> & { section?: SectionKey };
 
@@ -77,7 +97,8 @@ export type Movement = {
   createdAt: string;
 };
 export type MovementInput = { type: "entrada" | "saida"; quantity: number; person: string; notes: string };
-export type PublicItem = { id: number; name: string; section: SectionKey; quantity: number };
+/** Item de estoque para escolha (retirada por QR e vínculo com eventos), com a foto de capa quando houver. */
+export type PublicItem = { id: number; name: string; section: SectionKey; quantity: number; coverPhotoId: number | null };
 
 export type AppUser = { id: number; name: string; username: string };
 export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
@@ -106,6 +127,8 @@ export type ActivityInput = {
   stores: string[];
   responsibles: string[];
   notes: string;
+  /** Materiais vinculados ao evento (só na criação): consumíveis/brindes dão baixa; MKT fica reservado. */
+  materials?: { materialId: number; quantity: number }[];
 };
 export type AuditEntry = {
   id: number;
@@ -175,6 +198,11 @@ export const api = {
     form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
     return request<MaterialPhoto>(`/api/material-inspections/${inspectionId}/photos`, { method: "POST", body: form });
   },
+
+  stockItems: () => request<PublicItem[]>("/api/stock-items"),
+  createReservation: (materialId: number, input: ReservationInput) =>
+    request<Reservation>(`/api/materials/${materialId}/reservations`, json("POST", input)),
+  returnReservation: (id: number) => request<Reservation>(`/api/reservations/${id}/return`, { method: "POST" }),
 
   listMovements: (materialId: number) => request<Movement[]>(`/api/materials/${materialId}/movements`),
   createMovement: (materialId: number, input: MovementInput) =>

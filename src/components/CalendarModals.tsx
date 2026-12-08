@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, type Activity, type ActivityType, type AppUser, type AuditEntry, type Recurrence } from "../api";
-import { brDate, isDone, MONTHS, PALETTE } from "../calendar-lib";
+import { Check, Package, Pencil, Plus, Trash2 } from "lucide-react";
+import { api, type Activity, type ActivityInput, type ActivityType, type AppUser, type AuditEntry, type PublicItem, type Recurrence } from "../api";
+import { brDate, isDone, MONTHS, PALETTE, WEEKDAYS } from "../calendar-lib";
 import { formatDateTime } from "../lib";
+import { ItemPicker } from "./ItemPicker";
 import { Field, Modal } from "./ui";
 
 /* ---------- Atividade ---------- */
@@ -40,6 +41,16 @@ export function ActivityForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // Materiais vinculados ao evento (só na criação).
+  const [linkOn, setLinkOn] = useState(false);
+  const [stock, setStock] = useState<PublicItem[] | null>(null);
+  const [stockError, setStockError] = useState("");
+  const [links, setLinks] = useState<{ key: number; materialId: number | ""; quantity: number | "" }[]>([{ key: 1, materialId: "", quantity: 1 }]);
+  useEffect(() => {
+    if (linkOn && !stock) api.stockItems().then(setStock).catch((e) => setStockError(e.message));
+  }, [linkOn, stock]);
+  const setLink = (key: number, patch: Partial<(typeof links)[number]>) => setLinks((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+
   const allPeople = [...new Set([...people, ...selPeople])].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
@@ -54,7 +65,18 @@ export function ActivityForm({
     setSaving(true);
     setError("");
     try {
-      const input = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, stores: selStores, responsibles: selPeople, notes };
+      const input: ActivityInput = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, stores: selStores, responsibles: selPeople, notes };
+      if (!activity && linkOn) {
+        const filled = links.filter((l) => l.materialId !== "");
+        if (!filled.length) throw new Error("Escolha ao menos um material ou desmarque “Vincular materiais a este evento”.");
+        for (const l of filled) {
+          const item = stock?.find((i) => i.id === l.materialId);
+          const qty = Number(l.quantity);
+          if (!item || !Number.isInteger(qty) || qty < 1) throw new Error("Informe uma quantidade válida em cada material.");
+          if (qty > item.quantity) throw new Error(`Saldo insuficiente de “${item.name}”: há ${item.quantity} em estoque.`);
+        }
+        input.materials = filled.map((l) => ({ materialId: l.materialId as number, quantity: Number(l.quantity) }));
+      }
       if (activity) {
         await api.updateActivity(activity.id, input);
         if (done !== isDone(activity, occurrence)) await api.setActivityDone(activity.id, occurrence, done);
@@ -112,7 +134,12 @@ export function ActivityForm({
 
         <div className="check-row">
           <label className="check">
-            <input type="checkbox" checked={recurrence === "yearly"} onChange={(e) => setRecurrence(e.target.checked ? "yearly" : "none")} disabled={saving} />
+            <input type="checkbox" checked={recurrence === "yearly"} onChange={(e) => {
+                setRecurrence(e.target.checked ? "yearly" : "none");
+                if (e.target.checked) setLinkOn(false);
+              }}
+              disabled={saving}
+            />
             Repete todo ano
           </label>
           <label className="check">
@@ -159,6 +186,62 @@ export function ActivityForm({
             </span>
           </div>
         </div>
+
+        {!activity && recurrence === "none" && (
+          <div className="link-box">
+            <label className="check">
+              <input type="checkbox" checked={linkOn} onChange={(e) => setLinkOn(e.target.checked)} disabled={saving} />
+              <Package size={16} /> Vincular materiais a este evento
+            </label>
+            {linkOn && (
+              <div className="link-body">
+                {stockError && <p className="form-error">{stockError}</p>}
+                {links.map((l) => {
+                  const item = stock?.find((i) => i.id === l.materialId);
+                  return (
+                    <div key={l.key} className="link-line">
+                      <div className="link-row">
+                        <ItemPicker
+                          items={stock}
+                          value={l.materialId}
+                          onChange={(id) => setLink(l.key, { materialId: id })}
+                          disabled={saving}
+                          disableEmpty
+                          excludeIds={links.filter((x) => x.key !== l.key && x.materialId !== "").map((x) => x.materialId as number)}
+                        />
+                        <input
+                          className="input input-lg link-qty"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={item?.quantity}
+                          value={l.quantity}
+                          onChange={(e) => setLink(l.key, { quantity: e.target.value === "" ? "" : Number(e.target.value) })}
+                          aria-label="Quantidade"
+                          placeholder="Qtd"
+                          disabled={saving}
+                        />
+                        <button type="button" className="btn btn-ghost btn-icon" onClick={() => setLinks((x) => (x.length > 1 ? x.filter((y) => y.key !== l.key) : [{ key: l.key, materialId: "", quantity: 1 }]))} aria-label="Remover material" disabled={saving}>
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                      {item && (
+                        <small className={`link-hint ${item.section === "materiais" ? "is-reserve" : ""}`}>
+                          {item.section === "materiais"
+                            ? `Será reservado de ${brDate(date)}${endDate && endDate !== date ? ` a ${brDate(endDate)}` : ""}. Só volta ao estoque quando o retorno for confirmado.`
+                            : "Baixa definitiva no estoque ao salvar. Não há devolução."}
+                        </small>
+                      )}
+                    </div>
+                  );
+                })}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLinks((x) => [...x, { key: Math.max(...x.map((y) => y.key)) + 1, materialId: "", quantity: 1 }])} disabled={saving}>
+                  <Plus size={15} /> Adicionar item
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <Field label="Observações">
           <textarea className="input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={saving} />
@@ -296,27 +379,53 @@ export function DayModal({
   typeById,
   onClose,
   onOpen,
+  onNew,
 }: {
   day: string;
   items: Activity[];
   typeById: Map<number, ActivityType>;
   onClose: () => void;
   onOpen: (a: Activity) => void;
+  onNew: () => void;
 }) {
   const [y, m, d] = day.split("-").map(Number);
+  const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+  const weekday = wd === "Sábado" || wd === "Domingo" ? wd : `${wd}-feira`;
+  const shortStore = (s: string) => s.replace(/^Revest /, "");
   return (
-    <Modal title={`${d} de ${MONTHS[m - 1]} de ${y}`} subtitle={`${items.length} atividade${items.length === 1 ? "" : "s"}`} onClose={onClose}>
+    <Modal title={`${weekday}, ${d} de ${MONTHS[m - 1].toLowerCase()} de ${y}`} onClose={onClose}>
       <div className="day-list">
+        {items.length === 0 && <p className="muted day-empty">Nenhuma atividade neste dia.</p>}
         {items.map((a) => {
           const t = typeById.get(a.typeId);
           return (
-            <button key={a.id} className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => onOpen(a)}>
-              <span className="cal-dot" />
-              <span className="cal-list-title">{a.title}</span>
-              <span className="cal-list-meta">{t?.name}</span>
+            <button key={a.id} className={`day-card ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => onOpen(a)}>
+              <span className="day-card-top">
+                {isDone(a, day) && <Check size={16} className="day-card-check" />}
+                <span className="cal-dot" />
+                <span className="day-card-title">{a.title}</span>
+                <Pencil size={15} className="day-card-edit" />
+              </span>
+              {t && <span className="day-card-type">{t.name}</span>}
+              {a.notes && <span className="day-card-notes">{a.notes}</span>}
+              {a.stores.length > 0 && (
+                <span className="day-card-stores">
+                  {a.stores.map((s) => (
+                    <span key={s}>{shortStore(s)}</span>
+                  ))}
+                </span>
+              )}
             </button>
           );
         })}
+      </div>
+      <div className="form-actions">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>
+          Fechar
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onNew}>
+          <Plus size={17} /> Nova atividade
+        </button>
       </div>
     </Modal>
   );

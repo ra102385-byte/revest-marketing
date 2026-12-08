@@ -15,6 +15,11 @@
 
 # Rotas do app (SPA) — escopadas para não engolir /api/*
 [[redirects]]
+  from = "/plotagens"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
   from = "/veiculos/*"
   to = "/index.html"
   status = 200

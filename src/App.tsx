@@ -34,9 +34,9 @@ const SECTION_ICONS: Record<SectionKey, ReactNode> = {
   materiais: <Megaphone size={17} />,
 };
 
-/** Abas em ordem alfabética (Plotagens fica na raiz, "/"). O calendário vem separado, depois delas. */
+/** Abas em ordem alfabética. O calendário vem separado, depois delas (e é a página inicial, "/"). */
 const TABS: { to: string; label: string; icon: ReactNode }[] = [
-  { to: "/", label: "Plotagens", icon: <Car size={17} /> },
+  { to: "/plotagens", label: "Plotagens", icon: <Car size={17} /> },
   ...SECTIONS.map((s) => ({ to: `/${s.slug}`, label: s.label, icon: SECTION_ICONS[s.key] })),
 ].sort((a, b) => collator.compare(a.label, b.label));
 
@@ -117,15 +117,21 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const listSlug = path.match(/^\/([a-z-]+)\/?$/)?.[1];
   const itemSection = itemMatch ? sectionBySlug(itemMatch[1]) : undefined;
   const listSection = listSlug ? sectionBySlug(listSlug) : undefined;
-  const inCalendar = path === "/calendario";
+  const inCalendar = path === "/calendario" || path === "/";
+  const inFleet = !!vehicleMatch || path === "/plotagens";
   const activeSection = itemSection ?? listSection;
+
+  // A página inicial depois do login é o calendário.
+  useEffect(() => {
+    if (path === "/") navigate("/calendario", true);
+  }, [path]);
 
   const page = useMemo(() => {
     if (vehicleMatch) return <VehiclePage key={vehicleMatch[1]} id={Number(vehicleMatch[1])} />;
     if (itemMatch && itemSection) return <MaterialPage key={`${itemSection.key}-${itemMatch[2]}`} id={Number(itemMatch[2])} section={itemSection} />;
     if (listSection) return <MaterialsPage key={listSection.key} section={listSection} />;
-    if (inCalendar) return <CalendarPage />;
-    return <FleetPage />;
+    if (inFleet) return <FleetPage />;
+    return <CalendarPage />;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
@@ -145,8 +151,6 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
     </a>
   );
 
-  const inFleet = !activeSection && !inCalendar;
-
   return (
     <div className="shell">
       <div className="userbar">
@@ -157,7 +161,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
       </div>
       <header className="topbar">
         <nav className="tabs" aria-label="Seções">
-          {TABS.map((t) => tab(t.to, t.to === "/" ? inFleet : activeSection?.slug === t.to.slice(1), t.icon, t.label))}
+          {TABS.map((t) => tab(t.to, t.to === "/plotagens" ? inFleet : activeSection?.slug === t.to.slice(1), t.icon, t.label))}
           <span className="tabs-divider" aria-hidden />
           {tab("/calendario", inCalendar, <CalendarDays size={17} />, "Calendário", "tab-calendar")}
         </nav>

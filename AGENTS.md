@@ -45,3 +45,19 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 - Routes: `POST /api/materials/:id/inspections`, `DELETE /api/material-inspections/:id`, `POST /api/material-inspections/:id/photos`, `GET|DELETE /api/material-inspection-photos/:id` (GET is public for the Image CDN, see `auth.ts`). `GET /api/materials` returns `latestInspection` + `inspectionCount`; `GET /api/materials/:id` returns `inspections` with photos. Deleting a material also deletes inspection blobs.
 - UI: `MaterialPage` (current-state panel + history timeline, same CSS as `VehiclePage`), `MaterialInspectionForm.tsx` (`MaterialInspectionForm`, `AddInspectionPhotosModal`), `MaterialsPage` (status chips, overdue alert, "Vistoria mais antiga" sort). `OVERDUE_DAYS` (90) is shared with fleet.
 - Migration `20261207140000_add_material_inspections` was written by hand (offline); snapshot extends the previous one. If `drizzle-kit generate` proposes changes, compare with `db/schema.ts`.
+
+## Reservas de Materiais de MKT e materiais em eventos
+
+- Flag `reservations` em `SECTIONS` (só `materiais`; manter em sincronia entre `src/lib.ts` e `netlify/server/index.ts`). Tabela `material_reservations` (status `reservado|devolvido`, datas texto ISO, `activity_id` com `ON DELETE SET NULL` + `event_title` como histórico).
+- Reservar (`POST /api/materials/:id/reservations`, exige `activityId`) ou vincular no calendário deduz o estoque na hora (saída). O estoque só volta em `POST /api/reservations/:id/return` (entrada, confirmação manual). Item "Reservado" = tem reserva `reservado`; "Precisa retornar" = reserva `reservado` com `end_date < hoje` (fuso America/Sao_Paulo, `todayBr`). Saídas normais (QR / "Registrar saída") nunca entram nessa conta.
+- Excluir um evento devolve sozinho ao estoque as reservas abertas dele (`releaseEventReservations`: reserva vira `devolvido` e entra uma entrada "Retorno automático — evento excluído" nas movimentações). Consumíveis/brindes já consumidos não voltam.
+- Reservar a partir do material permite escolher evento existente ou criar um novo: o "novo" usa `POST /api/calendar/activities` com `materials` (evento + reserva em uma operação só).
+- Criar atividade (`POST /api/calendar/activities`) aceita `materials: [{materialId, quantity}]` (só evento sem repetição). `validateEventLinks` checa tudo antes de criar; `applyEventLinks` dá baixa definitiva em Consumíveis/Brindes e reserva os de MKT; se algo falhar, estorna e remove a atividade. Editar o evento atualiza título/datas das reservas abertas.
+- Retirada por QR (`/api/public/stock-items`, `/api/public/stock-movements`): só Brindes e Consumíveis (`QR_SECTIONS` exclui seções com `reservations`); observação obrigatória também no servidor. `GET /api/stock-items` (logado) lista os itens vinculáveis a eventos. Ambos devolvem `coverPhotoId` para o `ItemPicker`.
+- Impressão do QR: `QrPrintSheet` + `@page qr` (A4, margem 0) em `styles.css`; a folha tem 296mm de altura fixa para nunca gerar 2ª página.
+
+## Página inicial e contadores clicáveis
+
+- `/` redireciona (replace) para `/calendario`; Plotagens agora vive em `/plotagens` (rota registrada em `netlify.toml`; `VehiclePage` volta para lá).
+- `Stat` (`src/components/ui.tsx`) é o contador do topo. Com `onClick` liga/desliga o filtro dos itens contados (só clicável quando há itens). Aplicado em `MaterialsPage` (atenção, sem estoque, sem vistoria/atrasadas, em eventos, precisam retornar) e `FleetPage` (atenção, sem vistoria/atrasadas). O filtro do contador substitui os chips ao ligar e é desligado ao clicar em um chip.
+- "Em eventos" (Materiais de MKT) = materiais com reserva `reservado`, mesmo antes da data de retorno; "Precisam retornar" é o subconjunto com `end_date < hoje`.

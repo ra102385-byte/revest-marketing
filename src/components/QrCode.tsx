@@ -25,16 +25,20 @@ function printSheet() {
   window.print();
 }
 
-/** Folha que só aparece ao imprimir o QR Code (fica oculta na tela). */
+/** Folha que só aparece ao imprimir o QR Code (fica oculta na tela). Cabe em exatamente 1 página A4. */
 export function QrPrintSheet() {
   const url = withdrawUrl();
   return (
     <div className="qr-print-sheet" aria-hidden>
-      <h1>Retirada de materiais</h1>
-      <p>Aponte a câmera do celular para o QR Code e registre a entrada ou saída do que você usar.</p>
+      <h1>Baixa de Materiais</h1>
+      <p className="qr-print-sub">Pegou algum material? Dê baixa pelo celular.</p>
       <QrSvg text={url} className="qr-print-code" />
-      <strong>Informe seu nome, o item e a quantidade.</strong>
-      <small>{url}</small>
+      <ol className="qr-print-steps">
+        <li>1. Aponte a câmera do celular para o QR</li>
+        <li>2. Escolha o material e informe seu nome</li>
+        <li>3. Confirme a quantidade retirada</li>
+      </ol>
+      <div className="qr-print-foot">GRUPO REVEST — MARKETING</div>
     </div>
   );
 }

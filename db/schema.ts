@@ -146,6 +146,34 @@ export const stockMovements = pgTable(
   (t) => [index("stock_movements_material_idx").on(t.materialId)],
 );
 
+/**
+ * Reservas de Materiais de MKT para eventos do calendário. A reserva já deduz a quantidade do estoque
+ * (saída); o estoque só volta com a confirmação manual de retorno (entrada).
+ * status: reservado | devolvido. Datas em texto ISO (AAAA-MM-DD), como as atividades.
+ * "Precisa retornar" = status reservado e end_date anterior a hoje.
+ * activity_id vira NULL se o evento for excluído; event_title guarda o nome para o histórico.
+ */
+export const materialReservations = pgTable(
+  "material_reservations",
+  {
+    id: serial().primaryKey(),
+    materialId: integer("material_id")
+      .notNull()
+      .references(() => materials.id, { onDelete: "cascade" }),
+    activityId: integer("activity_id").references(() => activities.id, { onDelete: "set null" }),
+    eventTitle: text("event_title").notNull().default(""),
+    quantity: integer().notNull(),
+    startDate: text("start_date").notNull(),
+    endDate: text("end_date").notNull(),
+    status: text().notNull().default("reservado"),
+    reservedBy: text("reserved_by").notNull().default(""),
+    returnedBy: text("returned_by").notNull().default(""),
+    returnedAt: timestamp("returned_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("material_reservations_material_idx").on(t.materialId), index("material_reservations_activity_idx").on(t.activityId)],
+);
+
 /** Usuários com acesso ao sistema. A senha fica como hash scrypt. */
 export const users = pgTable("users", {
   id: serial().primaryKey(),

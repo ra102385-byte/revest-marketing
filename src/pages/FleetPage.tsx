@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownUp, Car, ChevronDown, ImageOff, Plus, Search } from "lucide-react";
 import { api, type VehicleSummary } from "../api";
-import { ConditionBadge, EmptyState, Plate } from "../components/ui";
+import { ConditionBadge, EmptyState, Plate, Stat } from "../components/ui";
 import { VehicleForm } from "../components/VehicleForm";
 import { useToast } from "../components/toast";
 import { CONDITIONS, daysSince, navigate, OVERDUE_DAYS, photoUrl, relativeDays, type Condition } from "../lib";
@@ -31,6 +31,8 @@ export function FleetPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const [sort, setSort] = useState<SortKey>("plate");
+  // Filtro ligado ao clicar em um contador do topo (clicar de novo desliga).
+  const [statFilter, setStatFilter] = useState<"attention" | "pending" | null>(null);
   const [creating, setCreating] = useState(false);
   const toast = useToast();
 
@@ -54,14 +56,21 @@ export function FleetPage() {
     const q = query.trim().toLowerCase();
     return (vehicles ?? []).filter((v) => {
       if (q && ![v.plate, v.model, v.unit, v.driver].some((s) => s.toLowerCase().includes(q))) return false;
+      if (statFilter === "attention") return v.latestInspection?.condition === "regular" || v.latestInspection?.condition === "danificado";
+      if (statFilter === "pending") return !v.latestInspection || isOverdue(v);
       if (filter === "todos") return true;
       if (filter === "sem_vistoria") return !v.latestInspection;
       if (filter === "atrasada") return isOverdue(v);
       return v.latestInspection?.condition === filter;
     }).sort((a, b) => compareVehicles(a, b, sort));
-  }, [vehicles, query, filter, sort]);
+  }, [vehicles, query, filter, statFilter, sort]);
 
   const attention = (counts.danificado ?? 0) + (counts.regular ?? 0);
+  const pending = counts.sem_vistoria + counts.atrasada;
+  const toggleStat = (f: "attention" | "pending") => {
+    setStatFilter((cur) => (cur === f ? null : f));
+    setFilter("todos");
+  };
   const filters: { value: Filter; label: string }[] = [
     { value: "todos", label: "Todos" },
     ...CONDITIONS.map((c) => ({ value: c.value as Filter, label: c.label })),
@@ -80,22 +89,10 @@ export function FleetPage() {
           <p>Registre vistorias com várias fotos e acompanhe o estado da plotagem de toda a frota em um só lugar.</p>
         </div>
         <div className="stats">
-          <div className="stat">
-            <span className="stat-num">{counts.todos}</span>
-            <span className="stat-label">Veículos na frota</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">{(counts.otimo ?? 0) + (counts.bom ?? 0)}</span>
-            <span className="stat-label">Plotagem em bom estado</span>
-          </div>
-          <div className={`stat ${attention ? "stat-alert" : ""}`}>
-            <span className="stat-num">{attention}</span>
-            <span className="stat-label">Precisam de atenção</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">{counts.sem_vistoria + counts.atrasada}</span>
-            <span className="stat-label">Sem vistoria ou atrasadas</span>
-          </div>
+          <Stat num={counts.todos} label="Veículos na frota" />
+          <Stat num={(counts.otimo ?? 0) + (counts.bom ?? 0)} label="Plotagem em bom estado" />
+          <Stat num={attention} label="Precisam de atenção" alert={attention > 0} active={statFilter === "attention"} onClick={() => toggleStat("attention")} />
+          <Stat num={pending} label="Sem vistoria ou atrasadas" active={statFilter === "pending"} onClick={() => toggleStat("pending")} />
         </div>
       </section>
 
@@ -125,7 +122,10 @@ export function FleetPage() {
 
       <nav className="chips" aria-label="Filtrar por estado">
         {filters.map((f) => (
-          <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => setFilter(f.value)}>
+          <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => {
+              setFilter(f.value);
+              setStatFilter(null);
+            }}>
             {f.label}
             <span className="chip-count">{counts[f.value] ?? 0}</span>
           </button>

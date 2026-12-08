@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownUp, ChevronDown, ImageOff, MapPin, Megaphone, Plus, Search } from "lucide-react";
+import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, ImageOff, MapPin, Megaphone, Plus, Search } from "lucide-react";
 import { api, type MaterialSummary } from "../api";
-import { ConditionBadge, EmptyState } from "../components/ui";
+import { ConditionBadge, EmptyState, Stat } from "../components/ui";
 import { MaterialForm } from "../components/MaterialForm";
 import { useToast } from "../components/toast";
 import { ALL_CATEGORIES, categoryLabel, collator, daysSince, MATERIAL_CONDITIONS, materialPhotoUrl, navigate, OVERDUE_DAYS, relativeDays, type MaterialCategory, type SectionConfig } from "../lib";
@@ -9,6 +9,8 @@ import { ALL_CATEGORIES, categoryLabel, collator, daysSince, MATERIAL_CONDITIONS
 type Filter = "todos" | MaterialCategory;
 type SortKey = "category" | "name" | "condition" | "quantity" | "recent" | "inspection";
 /** Filtro por estado da vistoria (só nas abas com vistoria). */
+/** Filtro ligado ao clicar em um contador do topo (clicar de novo desliga). */
+type StatFilter = "attention" | "empty" | "pending" | "needReturn" | "inEvents";
 type StatusFilter = "todos" | "otimo" | "bom" | "regular" | "danificado" | "sem_vistoria" | "atrasada";
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
@@ -48,6 +50,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const [status, setStatus] = useState<StatusFilter>("todos");
+  const [statFilter, setStatFilter] = useState<StatFilter | null>(null);
   const [sort, setSort] = useState<SortKey>(section.categories.length ? "category" : "name");
   const [creating, setCreating] = useState(false);
   const toast = useToast();
@@ -76,6 +79,10 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
       }).length,
       empty: list.filter((m) => m.quantity === 0).length,
       pending: list.filter((m) => !m.latestInspection || isOverdue(m)).length,
+      // Materiais de MKT com reserva vencida (data final do evento passou) e retorno não confirmado.
+      needReturn: list.filter((m) => m.needsReturn).length,
+      // Materiais de MKT reservados para algum evento e ainda não devolvidos (mesmo antes da data de retorno).
+      inEvents: list.filter((m) => m.reservedQty > 0).length,
     };
   }, [items, section]);
 
@@ -89,6 +96,23 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
     return c;
   }, [items]);
 
+  const matchesStat = (m: MaterialSummary, f: StatFilter) => {
+    if (f === "attention") {
+      const c = currentCondition(m, section);
+      return c === "regular" || c === "danificado";
+    }
+    if (f === "empty") return m.quantity === 0;
+    if (f === "pending") return !m.latestInspection || isOverdue(m);
+    if (f === "needReturn") return m.needsReturn;
+    return m.reservedQty > 0;
+  };
+  /** Clicar no contador filtra só os itens contados; clicar de novo volta ao normal. */
+  const toggleStat = (f: StatFilter) => {
+    setStatFilter((cur) => (cur === f ? null : f));
+    setFilter("todos");
+    setStatus("todos");
+  };
+
   const matchesQuery = (m: MaterialSummary, q: string) =>
     !q || [m.name, m.location, m.notes, hasCategories ? categoryLabel(m.category) : ""].some((s) => s.toLowerCase().includes(q));
 
@@ -97,6 +121,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
     return (items ?? [])
       .filter((m) => {
         if (filter !== "todos" && m.category !== filter) return false;
+        if (statFilter && !matchesStat(m, statFilter)) return false;
         if (section.inspections && status !== "todos") {
           if (status === "sem_vistoria") return !m.latestInspection && matchesQuery(m, q);
           if (status === "atrasada") return isOverdue(m) && matchesQuery(m, q);
@@ -105,7 +130,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
         return matchesQuery(m, q);
       })
       .sort((a, b) => compareItems(a, b, hasCategories ? sort : "name", section));
-  }, [items, query, filter, status, sort, hasCategories, section]);
+  }, [items, query, filter, status, statFilter, sort, hasCategories, section]);
 
   const filters: { value: Filter; label: string }[] = [
     { value: "todos", label: "Todos" },
@@ -133,35 +158,23 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
           <p>{section.intro}</p>
         </div>
         <div className="stats">
-          <div className="stat">
-            <span className="stat-num">{counts.todos}</span>
-            <span className="stat-label">Itens cadastrados</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">{stats.units}</span>
-            <span className="stat-label">Unidades no total</span>
-          </div>
-          {section.condition ? (
-            <div className={`stat ${stats.attention ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.attention}</span>
-              <span className="stat-label">Precisam de atenção</span>
-            </div>
+          <Stat num={counts.todos} label="Itens cadastrados" />
+          {section.reservations ? (
+            <Stat num={stats.inEvents} label="Em eventos" active={statFilter === "inEvents"} onClick={() => toggleStat("inEvents")} />
           ) : (
-            <div className={`stat ${stats.empty ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.empty}</span>
-              <span className="stat-label">Sem estoque</span>
-            </div>
+            <Stat num={stats.units} label="Unidades no total" />
+          )}
+          {section.condition ? (
+            <Stat num={stats.attention} label="Precisam de atenção" alert={stats.attention > 0} active={statFilter === "attention"} onClick={() => toggleStat("attention")} />
+          ) : (
+            <Stat num={stats.empty} label="Sem estoque" alert={stats.empty > 0} active={statFilter === "empty"} onClick={() => toggleStat("empty")} />
           )}
           {section.inspections ? (
-            <div className={`stat ${stats.pending ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.pending}</span>
-              <span className="stat-label">Sem vistoria ou atrasadas</span>
-            </div>
+            <Stat num={stats.pending} label="Sem vistoria ou atrasadas" alert={stats.pending > 0} active={statFilter === "pending"} onClick={() => toggleStat("pending")} />
+          ) : section.reservations ? (
+            <Stat num={stats.needReturn} label="Precisam retornar" alert={stats.needReturn > 0} active={statFilter === "needReturn"} onClick={() => toggleStat("needReturn")} />
           ) : (
-            <div className="stat">
-              <span className="stat-num">{stats.photos}</span>
-              <span className="stat-label">Fotos registradas</span>
-            </div>
+            <Stat num={stats.photos} label="Fotos registradas" />
           )}
         </div>
       </section>
@@ -195,7 +208,10 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
       {hasCategories && (
         <nav className="chips" aria-label="Filtrar por tipo">
           {filters.map((f) => (
-            <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => setFilter(f.value)}>
+            <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => {
+                setFilter(f.value);
+                setStatFilter(null);
+              }}>
               {f.label}
               <span className="chip-count">{counts[f.value] ?? 0}</span>
             </button>
@@ -206,7 +222,10 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
       {section.inspections && (
         <nav className="chips" aria-label="Filtrar por estado">
           {statusFilters.map((f) => (
-            <button key={f.value} className={`chip ${status === f.value ? "is-active" : ""}`} onClick={() => setStatus(f.value)}>
+            <button key={f.value} className={`chip ${status === f.value ? "is-active" : ""}`} onClick={() => {
+                setStatus(f.value);
+                setStatFilter(null);
+              }}>
               {f.label}
               <span className="chip-count">{statusCounts[f.value] ?? 0}</span>
             </button>
@@ -269,6 +288,12 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
                 {section.condition ? <ConditionBadge condition={currentCondition(m, section)} /> : m.quantity === 0 ? <span className="badge badge-danificado"><span className="badge-dot" />Sem estoque</span> : null}
               </div>
               <h3>{m.name}</h3>
+              {section.reservations && m.reservedQty > 0 && (
+                <span className={`badge ${m.needsReturn ? "badge-return" : "badge-reserved"} card-reserve`}>
+                  {m.needsReturn ? <AlertTriangle size={14} /> : <CalendarClock size={14} />}
+                  {m.needsReturn ? "Precisa retornar" : "Reservado"} · {m.reservedQty} un
+                </span>
+              )}
               <p className="muted">
                 {m.location ? (
                   <span className="inline-icon">

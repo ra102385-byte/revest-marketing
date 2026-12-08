@@ -82,3 +82,39 @@ export function EmptyState({ icon, title, text, action }: { icon: ReactNode; tit
     </div>
   );
 }
+
+/**
+ * Contador do topo da página. Com `onClick`, vira um botão que liga/desliga o filtro dos itens contados
+ * (`active` = filtro ligado). `alert` pinta de preto quando algo não está como o esperado.
+ */
+export function Stat({
+  num,
+  label,
+  alert,
+  active,
+  onClick,
+}: {
+  num: number;
+  label: string;
+  alert?: boolean;
+  active?: boolean;
+  onClick?: () => void;
+}) {
+  const cls = `stat ${alert ? "stat-alert" : ""} ${onClick ? "stat-btn" : ""} ${active ? "is-active" : ""}`;
+  const body = (
+    <>
+      <span className="stat-num">{num}</span>
+      <span className="stat-label">{label}</span>
+      {active && <span className="stat-hint">Filtrando · clique para limpar</span>}
+    </>
+  );
+  // Só é clicável quando há itens para mostrar (ou quando o filtro já está ligado, para poder desligar).
+  if (onClick && (num > 0 || active)) {
+    return (
+      <button type="button" className={cls} onClick={onClick} aria-pressed={!!active} title={active ? "Clique para voltar a mostrar tudo" : "Clique para filtrar só esses itens"}>
+        {body}
+      </button>
+    );
+  }
+  return <div className={cls.replace("stat-btn", "")}>{body}</div>;
+}

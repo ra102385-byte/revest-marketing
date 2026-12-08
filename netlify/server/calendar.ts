@@ -1,9 +1,22 @@
 import type { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { activities, activityTypes, auditLog } from "../../db/schema.js";
+import { activities, activityTypes, auditLog, materialReservations } from "../../db/schema.js";
 import { currentUser, str, type Env, type SessionUser } from "./auth.js";
 import { CITY_BIRTHDAYS } from "./birthdays.js";
+
+/** Materiais vinculados a um evento ao criá-lo (implementado em index.ts, onde ficam as regras de estoque). */
+export type EventLinks = {
+  validate: (raw: unknown) => Promise<{ ok: true; links: EventLink[] } | { ok: false; error: string }>;
+  apply: (
+    links: EventLink[],
+    activity: { id: number; title: string; date: string; endDate: string | null },
+    person: string,
+  ) => Promise<{ ok: true; summary: string[] } | { ok: false; status: 400 | 404 | 409; error: string }>;
+  /** Devolve ao estoque as reservas abertas do evento que está sendo excluído. */
+  release: (activityId: number, person: string) => Promise<{ ok: true; summary: string[] } | { ok: false; error: string }>;
+};
+type EventLink = { materialId: number; quantity: number; name: string; section: string };
 
 export const STORES = ["Revest Maringá", "Revest Sarandi", "Revest Pvaí", "Revest Porto", "RED", "ATELIER", "E-commerce"];
 const RECURRENCES = ["none", "yearly"];
@@ -60,7 +73,7 @@ async function importBirthdays(user: SessionUser, rows: { city: string; day: num
   return { added: toInsert.length, skipped: rows.length - toInsert.length };
 }
 
-export function calendarRoutes(app: Hono<Env>) {
+export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
   app.get("/calendar/stores", (c) => c.json(STORES));
 
   /* ----- Tipos ----- */
@@ -151,13 +164,30 @@ export function calendarRoutes(app: Hono<Env>) {
 
   app.post("/calendar/activities", async (c) => {
     const user = currentUser(c);
-    const parsed = await parseActivity(await c.req.json().catch(() => ({})));
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = await parseActivity(body);
     if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+
+    // Materiais vinculados ao evento: valida tudo antes de criar a atividade.
+    const wantsLinks = Array.isArray(body.materials) && body.materials.length > 0;
+    if (wantsLinks && parsed.values.recurrence !== "none") return c.json({ error: "Vincular materiais só vale para evento único (sem repetição)." }, 400);
+    const checked = await eventLinks.validate(body.materials);
+    if (!checked.ok) return c.json({ error: checked.error }, 409);
+
     const [created] = await db.insert(activities).values({ ...parsed.values, createdBy: user.name }).returning();
-    await log(user, "criou", "atividade", created.title, [
+    const changes: Change[] = [
       { field: "Tipo", from: "(vazio)", to: parsed.type.name },
       { field: "Data", from: "(vazio)", to: brDate(created.date) },
-    ]);
+    ];
+    if (checked.links.length) {
+      const applied = await eventLinks.apply(checked.links, created, user.name);
+      if (!applied.ok) {
+        await db.delete(activities).where(eq(activities.id, created.id));
+        return c.json({ error: applied.error }, applied.status);
+      }
+      changes.push({ field: "Materiais", from: "(vazio)", to: applied.summary.join(", ") });
+    }
+    await log(user, "criou", "atividade", created.title, changes);
     return c.json(created, 201);
   });
 
@@ -197,6 +227,13 @@ export function calendarRoutes(app: Hono<Env>) {
     if (!changes.length) return c.json(before);
 
     const [updated] = await db.update(activities).set({ ...v, updatedAt: new Date() }).where(eq(activities.id, id)).returning();
+    // Reservas de materiais ainda abertas acompanham o novo nome e as novas datas do evento.
+    if (v.recurrence === "none") {
+      await db
+        .update(materialReservations)
+        .set({ eventTitle: v.title, startDate: v.date, endDate: v.endDate ?? v.date })
+        .where(and(eq(materialReservations.activityId, id), eq(materialReservations.status, "reservado")));
+    }
     await log(user, "editou", "atividade", updated.title, changes);
     return c.json(updated);
   });
@@ -205,8 +242,14 @@ export function calendarRoutes(app: Hono<Env>) {
     const id = Number(c.req.param("id"));
     const [before] = await db.select().from(activities).where(eq(activities.id, id));
     if (!before) return c.json({ error: "Atividade não encontrada." }, 404);
+    const user = currentUser(c);
+    // Antes de excluir (a exclusão desvincula as reservas): materiais de MKT reservados voltam ao estoque.
+    const released = await eventLinks.release(id, user.name);
+    if (!released.ok) return c.json({ error: `Não foi possível devolver os materiais ao estoque. ${released.error}` }, 409);
     await db.delete(activities).where(eq(activities.id, id));
-    await log(currentUser(c), "excluiu", "atividade", before.title, [{ field: "Data", from: brDate(before.date), to: "(vazio)" }]);
+    const changes: Change[] = [{ field: "Data", from: brDate(before.date), to: "(vazio)" }];
+    if (released.summary.length) changes.push({ field: "Materiais devolvidos ao estoque", from: released.summary.join(", "), to: "(vazio)" });
+    await log(user, "excluiu", "atividade", before.title, changes);
     return c.json({ ok: true });
   });
 

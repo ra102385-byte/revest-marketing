@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import { getStore } from "@netlify/blobs";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { inspections, materialInspectionPhotos, materialInspections, materialPhotos, materials, photos, stockMovements, vehicles } from "../../db/schema.js";
+import { activities, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehicles } from "../../db/schema.js";
 import { authMiddleware, authRoutes, currentUser, str, type Env } from "./auth.js";
-import { calendarRoutes } from "./calendar.js";
+import { calendarRoutes, type EventLinks } from "./calendar.js";
 
 const CONDITIONS = ["otimo", "bom", "regular", "danificado", "sem_plotagem"] as const;
 const ANGLES = ["frente", "traseira", "lateral_esquerda", "lateral_direita", "teto", "detalhe", "outro"] as const;
@@ -12,17 +12,21 @@ const ANGLES = ["frente", "traseira", "lateral_esquerda", "lateral_direita", "te
  * Abas de inventário. `categories`: tipos disponíveis (vazio = a aba não tem tipos).
  * `movements`: controla entrada/saída de quantidade. `condition`: usa estado de conservação.
  * `inspections`: o estado vem de vistorias periódicas com fotos (como as plotagens), em vez de edição manual.
+ * `reservations`: itens reservados para eventos do calendário (saem do estoque e só voltam na confirmação de retorno).
  * Mantenha em sincronia com SECTIONS em src/lib.ts.
  */
-const SECTIONS: Record<string, { categories: string[]; movements: boolean; condition: boolean; inspections: boolean }> = {
-  materiais: { categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false },
-  brindes: { categories: [], movements: true, condition: false, inspections: false },
-  ferramentas: { categories: [], movements: false, condition: true, inspections: false },
-  estruturas: { categories: [], movements: false, condition: true, inspections: false },
-  consumiveis: { categories: [], movements: true, condition: false, inspections: false },
-  comunicacao_visual: { categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true },
+const SECTIONS: Record<string, { categories: string[]; movements: boolean; condition: boolean; inspections: boolean; reservations: boolean }> = {
+  materiais: { categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false, reservations: true },
+  brindes: { categories: [], movements: true, condition: false, inspections: false, reservations: false },
+  ferramentas: { categories: [], movements: false, condition: true, inspections: false, reservations: false },
+  estruturas: { categories: [], movements: false, condition: true, inspections: false, reservations: false },
+  consumiveis: { categories: [], movements: true, condition: false, inspections: false, reservations: false },
+  comunicacao_visual: { categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, reservations: false },
 };
-const QR_SECTIONS = Object.keys(SECTIONS).filter((k) => SECTIONS[k].movements);
+/** Itens que podem ser vinculados a um evento do calendário (têm controle de saldo). */
+const LINK_SECTIONS = Object.keys(SECTIONS).filter((k) => SECTIONS[k].movements);
+/** Retirada pelo QR Code: só itens de baixa direta. Materiais de MKT passam pela reserva para evento. */
+const QR_SECTIONS = LINK_SECTIONS.filter((k) => !SECTIONS[k].reservations);
 const MATERIAL_CONDITIONS = ["otimo", "bom", "regular", "danificado"] as const;
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 
@@ -31,7 +35,7 @@ const photoStore = getStore({ name: "wrap-photos", consistency: "strong" });
 const app = new Hono<Env>().basePath("/api");
 app.use("*", authMiddleware);
 authRoutes(app as unknown as Hono<Env>);
-calendarRoutes(app as unknown as Hono<Env>);
+calendarRoutes(app as unknown as Hono<Env>, { validate: validateEventLinks, apply: applyEventLinks, release: releaseEventReservations } satisfies EventLinks);
 
 const toId = (v: string) => {
   const n = Number(v);
@@ -315,6 +319,187 @@ async function applyMovement(input: {
   return { ok: true, movement };
 }
 
+/** Data de hoje (AAAA-MM-DD) no fuso de Brasília — as datas de reserva são texto, sem fuso. */
+const todayBr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+const isoDay = (v: unknown): string | null => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v ? null : v;
+};
+const brDay = (iso: string) => iso.split("-").reverse().join("/");
+const period = (start: string, end: string) => (start === end ? brDay(start) : `${brDay(start)} a ${brDay(end)}`);
+
+const reservationOut = (r: typeof materialReservations.$inferSelect) => ({
+  id: r.id,
+  materialId: r.materialId,
+  activityId: r.activityId,
+  eventTitle: r.eventTitle,
+  quantity: r.quantity,
+  startDate: r.startDate,
+  endDate: r.endDate,
+  status: r.status,
+  reservedBy: r.reservedBy,
+  returnedBy: r.returnedBy,
+  returnedAt: r.returnedAt,
+  createdAt: r.createdAt,
+  /** Reservada, e a data final do evento já passou sem a confirmação de retorno. */
+  needsReturn: r.status === "reservado" && r.endDate < todayBr(),
+});
+
+type ReserveResult =
+  | { ok: true; reservation: typeof materialReservations.$inferSelect }
+  | { ok: false; status: 400 | 404 | 409; error: string };
+
+/** Reserva um Material de MKT para um evento: deduz do estoque (saída) e registra a reserva. */
+async function reserveMaterial(input: {
+  materialId: number;
+  activityId: number | null;
+  eventTitle: string;
+  quantity: number;
+  startDate: string;
+  endDate: string;
+  person: string;
+}): Promise<ReserveResult> {
+  const [item] = await db.select({ id: materials.id, section: materials.section }).from(materials).where(eq(materials.id, input.materialId));
+  if (!item || !SECTIONS[item.section]?.reservations) return { ok: false, status: 404, error: "Item não encontrado." };
+
+  const move = await applyMovement({
+    materialId: item.id,
+    type: "saida",
+    quantity: input.quantity,
+    person: input.person,
+    notes: `Reservado — ${input.eventTitle} (${period(input.startDate, input.endDate)})`,
+    source: "app",
+  });
+  if (!move.ok) return move;
+  try {
+    const [reservation] = await db
+      .insert(materialReservations)
+      .values({
+        materialId: item.id,
+        activityId: input.activityId,
+        eventTitle: input.eventTitle,
+        quantity: input.quantity,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        reservedBy: input.person,
+      })
+      .returning();
+    return { ok: true, reservation };
+  } catch (err) {
+    // Não deixa o estoque deduzido sem reserva: estorna a saída.
+    await applyMovement({ materialId: item.id, type: "entrada", quantity: input.quantity, person: input.person, notes: "Estorno — falha ao registrar a reserva", source: "app" });
+    throw err;
+  }
+}
+
+/** Valida os itens vinculados a um evento ANTES de criá-lo (tipo, quantidade e saldo). */
+async function validateEventLinks(raw: unknown) {
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: true as const, links: [] };
+  if (raw.length > 40) return { ok: false as const, error: "Itens demais vinculados ao evento." };
+  const wanted = new Map<number, number>();
+  for (const r of raw) {
+    const id = toId(String((r as any)?.materialId));
+    const qty = Math.floor(Number((r as any)?.quantity));
+    if (!id) return { ok: false as const, error: "Escolha o item em todas as linhas de materiais." };
+    if (!Number.isFinite(qty) || qty < 1) return { ok: false as const, error: "Informe uma quantidade maior que zero em todos os materiais." };
+    wanted.set(id, (wanted.get(id) ?? 0) + qty);
+  }
+  const rows = await db.select().from(materials).where(inArray(materials.id, [...wanted.keys()]));
+  const links: { materialId: number; quantity: number; name: string; section: string }[] = [];
+  for (const [id, quantity] of wanted) {
+    const m = rows.find((x) => x.id === id);
+    if (!m || !LINK_SECTIONS.includes(m.section)) return { ok: false as const, error: "Um dos materiais escolhidos não existe mais." };
+    if (m.quantity < quantity) return { ok: false as const, error: `Saldo insuficiente de "${m.name}": há ${m.quantity} em estoque.` };
+    links.push({ materialId: id, quantity, name: m.name, section: m.section });
+  }
+  return { ok: true as const, links };
+}
+
+/**
+ * Salva a baixa dos itens de um evento recém-criado.
+ * Consumíveis e brindes: baixa definitiva (saída única, sem devolução). Materiais de MKT: saem do estoque e ficam
+ * "Reservados" até a confirmação manual de retorno. Se algum item falhar, tudo é desfeito.
+ */
+async function applyEventLinks(
+  links: { materialId: number; quantity: number; name: string; section: string }[],
+  activity: { id: number; title: string; date: string; endDate: string | null },
+  person: string,
+) {
+  const done: { link: (typeof links)[number]; reservationId?: number }[] = [];
+  const summary: string[] = [];
+  const rollback = async () => {
+    for (const d of done) {
+      if (d.reservationId) await db.delete(materialReservations).where(eq(materialReservations.id, d.reservationId));
+      await applyMovement({ materialId: d.link.materialId, type: "entrada", quantity: d.link.quantity, person, notes: `Estorno — falha ao salvar o evento ${activity.title}`, source: "app" });
+    }
+  };
+  for (const link of links) {
+    let failure: { status: 400 | 404 | 409; error: string } | null = null;
+    if (SECTIONS[link.section]?.reservations) {
+      const r = await reserveMaterial({
+        materialId: link.materialId,
+        activityId: activity.id,
+        eventTitle: activity.title,
+        quantity: link.quantity,
+        startDate: activity.date,
+        endDate: activity.endDate ?? activity.date,
+        person,
+      }).catch(() => ({ ok: false as const, status: 400 as const, error: "Não foi possível reservar o item." }));
+      if (r.ok) {
+        done.push({ link, reservationId: r.reservation.id });
+        summary.push(`${link.quantity}× ${link.name} (reservado)`);
+      } else failure = r;
+    } else {
+      const r = await applyMovement({ materialId: link.materialId, type: "saida", quantity: link.quantity, person, notes: `Evento — ${activity.title}`, source: "app" });
+      if (r.ok) {
+        done.push({ link });
+        summary.push(`${link.quantity}× ${link.name} (baixa)`);
+      } else failure = r;
+    }
+    if (failure) {
+      await rollback();
+      return { ok: false as const, status: failure.status, error: `${link.name}: ${failure.error}` };
+    }
+  }
+  return { ok: true as const, summary };
+}
+
+/**
+ * Evento excluído: as reservas de Materiais de MKT ainda abertas voltam sozinhas ao estoque
+ * (entrada registrada nas movimentações). Consumíveis e brindes já foram consumidos e não voltam.
+ */
+async function releaseEventReservations(activityId: number, person: string) {
+  const open = await db
+    .select({ r: materialReservations, name: materials.name })
+    .from(materialReservations)
+    .innerJoin(materials, eq(materialReservations.materialId, materials.id))
+    .where(and(eq(materialReservations.activityId, activityId), eq(materialReservations.status, "reservado")));
+  const summary: string[] = [];
+  for (const { r, name } of open) {
+    const [closed] = await db
+      .update(materialReservations)
+      .set({ status: "devolvido", returnedAt: new Date(), returnedBy: `${person} (evento excluído)` })
+      .where(and(eq(materialReservations.id, r.id), eq(materialReservations.status, "reservado")))
+      .returning();
+    if (!closed) continue;
+    const back = await applyMovement({
+      materialId: r.materialId,
+      type: "entrada",
+      quantity: r.quantity,
+      person,
+      notes: `Retorno automático — evento excluído (${r.eventTitle})`,
+      source: "app",
+    });
+    if (!back.ok) {
+      await db.update(materialReservations).set({ status: "reservado", returnedAt: null, returnedBy: "" }).where(eq(materialReservations.id, r.id));
+      return { ok: false as const, error: `${name}: ${back.error}` };
+    }
+    summary.push(`${r.quantity}× ${name}`);
+  }
+  return { ok: true as const, summary };
+}
+
 const materialPhotoOut = (p: typeof materialPhotos.$inferSelect) => ({ id: p.id, createdAt: p.createdAt });
 
 app.get("/materials", async (c) => {
@@ -351,12 +536,31 @@ app.get("/materials", async (c) => {
     }
   }
 
+  // Abas com reserva (Materiais de MKT): quanto está reservado e se há retorno atrasado.
+  const reservedByMaterial = new Map<number, { qty: number; needsReturn: boolean }>();
+  if (SECTIONS[section].reservations && ids.length) {
+    const active = await db
+      .select()
+      .from(materialReservations)
+      .where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")));
+    const today = todayBr();
+    for (const r of active) {
+      const cur = reservedByMaterial.get(r.materialId) ?? { qty: 0, needsReturn: false };
+      cur.qty += r.quantity;
+      cur.needsReturn ||= r.endDate < today;
+      reservedByMaterial.set(r.materialId, cur);
+    }
+  }
+
   return c.json(
     all.map((m) => {
       const ids = byMaterial.get(m.id) ?? [];
       const latest = latestByMaterial.get(m.id);
+      const reserved = reservedByMaterial.get(m.id);
       return {
         ...m,
+        reservedQty: reserved?.qty ?? 0,
+        needsReturn: reserved?.needsReturn ?? false,
         photoCount: ids.length,
         coverPhotoIds: ids.slice(0, 4),
         inspectionCount: countByMaterial.get(m.id) ?? 0,
@@ -410,7 +614,13 @@ app.get("/materials/:id", async (c) => {
     const ph = rowIds.length ? await db.select().from(materialInspectionPhotos).where(inArray(materialInspectionPhotos.inspectionId, rowIds)).orderBy(materialInspectionPhotos.id) : [];
     inspectionList = rows.map((r) => ({ ...r, photos: ph.filter((p) => p.inspectionId === r.id).map(materialPhotoOut) }));
   }
-  return c.json({ ...material, photos: list.map(materialPhotoOut), inspections: inspectionList });
+
+  let reservationList: unknown[] = [];
+  if (SECTIONS[material.section]?.reservations) {
+    const rows = await db.select().from(materialReservations).where(eq(materialReservations.materialId, id)).orderBy(desc(materialReservations.startDate), desc(materialReservations.id));
+    reservationList = rows.map(reservationOut);
+  }
+  return c.json({ ...material, photos: list.map(materialPhotoOut), inspections: inspectionList, reservations: reservationList });
 });
 
 app.patch("/materials/:id", async (c) => {
@@ -581,6 +791,81 @@ app.delete("/material-inspection-photos/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+/* ---------- Reservas de Materiais de MKT para eventos ---------- */
+
+app.post("/materials/:id/reservations", async (c) => {
+  const materialId = toId(c.req.param("id"));
+  if (!materialId) return c.json({ error: "Item não encontrado." }, 404);
+  const body = await c.req.json().catch(() => ({}));
+
+  const activityId = toId(String(body.activityId));
+  if (!activityId) return c.json({ error: "Vincule a reserva a um evento do calendário." }, 400);
+  const [activity] = await db.select().from(activities).where(eq(activities.id, activityId));
+  if (!activity) return c.json({ error: "Evento não encontrado." }, 404);
+
+  const startDate = isoDay(body.startDate);
+  const endDate = isoDay(body.endDate);
+  if (!startDate) return c.json({ error: "Informe a data de início." }, 400);
+  if (!endDate) return c.json({ error: "Informe a data de fim." }, 400);
+  if (endDate < startDate) return c.json({ error: "A data de fim não pode ser anterior à de início." }, 400);
+  const quantity = Math.floor(Number(body.quantity));
+  if (!Number.isFinite(quantity) || quantity < 1) return c.json({ error: "Informe uma quantidade maior que zero." }, 400);
+
+  const result = await reserveMaterial({ materialId, activityId, eventTitle: activity.title, quantity, startDate, endDate, person: currentUser(c).name });
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  return c.json(reservationOut(result.reservation), 201);
+});
+
+/** Confirma o retorno: a reserva é encerrada e a quantidade volta ao estoque (entrada). */
+app.post("/reservations/:id/return", async (c) => {
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Reserva não encontrada." }, 404);
+  const user = currentUser(c);
+  // Só uma chamada consegue encerrar a reserva (evita devolver duas vezes).
+  const [closed] = await db
+    .update(materialReservations)
+    .set({ status: "devolvido", returnedAt: new Date(), returnedBy: user.name })
+    .where(and(eq(materialReservations.id, id), eq(materialReservations.status, "reservado")))
+    .returning();
+  if (!closed) {
+    const [existing] = await db.select({ id: materialReservations.id }).from(materialReservations).where(eq(materialReservations.id, id));
+    return c.json({ error: existing ? "Esta reserva já teve o retorno confirmado." : "Reserva não encontrada." }, existing ? 409 : 404);
+  }
+  const back = await applyMovement({
+    materialId: closed.materialId,
+    type: "entrada",
+    quantity: closed.quantity,
+    person: user.name,
+    notes: `Retorno — ${closed.eventTitle}`,
+    source: "app",
+  });
+  if (!back.ok) {
+    await db.update(materialReservations).set({ status: "reservado", returnedAt: null, returnedBy: "" }).where(eq(materialReservations.id, id));
+    return c.json({ error: back.error }, back.status);
+  }
+  return c.json(reservationOut(closed));
+});
+
+/** Itens que podem ser vinculados a eventos (com foto de capa), para o formulário do calendário. */
+async function stockItems(sections: string[]) {
+  const rows = await db
+    .select({ id: materials.id, name: materials.name, section: materials.section, quantity: materials.quantity })
+    .from(materials)
+    .where(inArray(materials.section, sections))
+    .orderBy(materials.name);
+  const covers = rows.length
+    ? await db
+        .select({ materialId: materialPhotos.materialId, id: sql<number>`min(${materialPhotos.id})::int` })
+        .from(materialPhotos)
+        .where(inArray(materialPhotos.materialId, rows.map((r) => r.id)))
+        .groupBy(materialPhotos.materialId)
+    : [];
+  const coverBy = new Map(covers.map((c) => [c.materialId, c.id]));
+  return rows.map((r) => ({ ...r, coverPhotoId: coverBy.get(r.id) ?? null }));
+}
+
+app.get("/stock-items", async (c) => c.json(await stockItems(LINK_SECTIONS)));
+
 /* ---------- Movimentação de estoque ---------- */
 
 const movementOut = (m: typeof stockMovements.$inferSelect) => ({
@@ -618,22 +903,20 @@ app.post("/materials/:id/movements", async (c) => {
 
 /* ---------- Retirada pelo QR Code (sem login) ---------- */
 
-app.get("/public/stock-items", async (c) => {
-  const rows = await db
-    .select({ id: materials.id, name: materials.name, section: materials.section, quantity: materials.quantity })
-    .from(materials)
-    .where(inArray(materials.section, QR_SECTIONS))
-    .orderBy(materials.name);
-  return c.json(rows);
-});
+app.get("/public/stock-items", async (c) => c.json(await stockItems(QR_SECTIONS)));
 
 app.post("/public/stock-movements", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const person = str(body.person, 120);
   const materialId = toId(String(body.materialId));
+  const notes = str(body.notes, 500);
   if (!person) return c.json({ error: "Informe o seu nome." }, 400);
   if (!materialId) return c.json({ error: "Escolha o item." }, 400);
-  const result = await applyMovement({ materialId, type: body.type, quantity: body.quantity, person, notes: str(body.notes, 500), source: "qr" });
+  if (!notes) return c.json({ error: "Informe a observação (evento, loja…)." }, 400);
+  // Materiais de MKT não saem pelo QR Code: são reservados para um evento.
+  const [target] = await db.select({ section: materials.section }).from(materials).where(eq(materials.id, materialId));
+  if (!target || !QR_SECTIONS.includes(target.section)) return c.json({ error: "Este item não pode ser retirado pelo QR Code." }, 400);
+  const result = await applyMovement({ materialId, type: body.type, quantity: body.quantity, person, notes, source: "qr" });
   if (!result.ok) return c.json({ error: result.error }, result.status);
   return c.json({ ...movementOut(result.movement) }, 201);
 });

@@ -29,7 +29,7 @@ export function VehiclePage({ id }: { id: number }) {
     if (!vehicle || !confirm(`Excluir o veículo ${vehicle.plate} e todas as vistorias e fotos?`)) return;
     await api.deleteVehicle(vehicle.id);
     toast(`Veículo ${vehicle.plate} excluído.`);
-    navigate("/");
+    navigate("/plotagens");
   }
 
   async function removeInspection(insp: Inspection) {
@@ -54,7 +54,7 @@ export function VehiclePage({ id }: { id: number }) {
         title="Veículo não encontrado"
         text={error}
         action={
-          <button className="btn btn-dark" onClick={() => navigate("/")}>
+          <button className="btn btn-dark" onClick={() => navigate("/plotagens")}>
             Voltar para a frota
           </button>
         }
@@ -67,7 +67,7 @@ export function VehiclePage({ id }: { id: number }) {
 
   return (
     <>
-      <button className="back" onClick={() => navigate("/")}>
+      <button className="back" onClick={() => navigate("/plotagens")}>
         <ArrowLeft size={18} /> Frota
       </button>
 

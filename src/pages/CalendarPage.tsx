@@ -279,7 +279,7 @@ export function CalendarPage() {
                   <div
                     key={day}
                     className={`cal-cell ${inMonth ? "" : "is-out"} ${day === today ? "is-today" : ""}`}
-                    onClick={() => setForm({ date: day, occurrence: day })}
+                    onClick={() => setDayModal(day)}
                   >
                     <span className="cal-daynum">{Number(day.slice(8))}</span>
                     {shown.map((a) => pill(a, day))}
@@ -378,6 +378,10 @@ export function CalendarPage() {
           onOpen={(a) => {
             setDayModal(null);
             setForm({ activity: a, date: a.date, occurrence: dayModal });
+          }}
+          onNew={() => {
+            setDayModal(null);
+            setForm({ date: dayModal, occurrence: dayModal });
           }}
         />
       )}
