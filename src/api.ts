@@ -81,6 +81,10 @@ export type Reservation = {
   /** Reservada e com a data final do evento já vencida, sem retorno confirmado. */
   needsReturn: boolean;
 };
+/** Quadro "Controle de Materiais": materiais de MKT e suas reservas abertas. */
+export type BoardItem = { id: number; name: string; quantity: number; coverPhotoId: number | null; location: string; category: string };
+export type BoardData = { items: BoardItem[]; reservations: Reservation[] };
+export type ImportActivitiesInput = { typeId: number; text: string; repeatYearly: boolean; stores: string[]; responsibles: string[] };
 export type ReservationInput = { activityId: number; quantity: number; startDate: string; endDate: string };
 export type MaterialDetail = Material & { photos: MaterialPhoto[]; inspections: MaterialInspection[]; reservations: Reservation[] };
 export type MaterialInspectionInput = { condition: MaterialCondition; inspector: string; notes: string; inspectedAt: string };
@@ -98,7 +102,7 @@ export type Movement = {
 };
 export type MovementInput = { type: "entrada" | "saida"; quantity: number; person: string; notes: string };
 /** Item de estoque para escolha (retirada por QR e vínculo com eventos), com a foto de capa quando houver. */
-export type PublicItem = { id: number; name: string; section: SectionKey; quantity: number; coverPhotoId: number | null };
+export type PublicItem = { id: number; name: string; section: SectionKey; quantity: number; coverPhotoId: number | null; location?: string };
 
 export type AppUser = { id: number; name: string; username: string };
 export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
@@ -199,6 +203,9 @@ export const api = {
     return request<MaterialPhoto>(`/api/material-inspections/${inspectionId}/photos`, { method: "POST", body: form });
   },
 
+  materialsBoard: () => request<BoardData>("/api/materials-board"),
+  importActivities: (input: ImportActivitiesInput) =>
+    request<{ added: number; skipped: number; invalid: string[] }>("/api/calendar/activities/import", json("POST", input)),
   stockItems: () => request<PublicItem[]>("/api/stock-items"),
   createReservation: (materialId: number, input: ReservationInput) =>
     request<Reservation>(`/api/materials/${materialId}/reservations`, json("POST", input)),

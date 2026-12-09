@@ -73,6 +73,24 @@ async function importBirthdays(user: SessionUser, rows: { city: string; day: num
   return { added: toInsert.length, skipped: rows.length - toInsert.length };
 }
 
+/** Uma linha da lista importada: "Título;DD/MM", "Título;DD/MM/AAAA" ou "Cidade;UF;DD/MM". */
+function parseImportLine(raw: string, birthdayType: boolean) {
+  const line = raw.trim();
+  if (!line) return null;
+  // Separador: tab ou ";" (vindo de planilha); só usa vírgula quando não há nenhum dos dois.
+  const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+  const parts = line.split(sep).map((p) => p.trim()).filter((p, i, a) => p || i === a.length - 1);
+  if (parts.length < 2) return { invalid: line.slice(0, 60) };
+  const m = parts[parts.length - 1].match(/^(\d{1,2})\s*[\/.-]\s*(\d{1,2})(?:\s*[\/.-]\s*(\d{4}|\d{2}))?$/);
+  const cols = parts.slice(0, -1).filter(Boolean);
+  if (!m || !cols.length) return { invalid: line.slice(0, 60) };
+  let title: string;
+  if (birthdayType) title = `Aniversário de ${cols[0].replace(/^Anivers[áa]rio de\s+/i, "")}`;
+  else title = cols.slice(0, 2).join(" - ");
+  const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : null;
+  return { title: title.slice(0, 200), day: Number(m[1]), month: Number(m[2]), year };
+}
+
 export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
   app.get("/calendar/stores", (c) => c.json(STORES));
 
@@ -282,6 +300,66 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     }
     if (!rows.length) return c.json({ error: "Nenhuma linha válida. Use o formato: Cidade;UF;DD/MM", invalid }, 400);
     return c.json({ ...(await importBirthdays(currentUser(c), rows)), invalid });
+  });
+
+  /**
+   * Importação genérica em lote: cria várias atividades de um tipo a partir de uma lista colada.
+   * Aplica as mesmas regras de criação de atividade (tipo existente, lojas válidas, data válida) em uma só
+   * requisição, ignora duplicatas (mesmo tipo, título e data) e registra uma única linha no histórico.
+   */
+  app.post("/calendar/activities/import", async (c) => {
+    const user = currentUser(c);
+    const body = await c.req.json().catch(() => ({}));
+    const [type] = await db.select().from(activityTypes).where(eq(activityTypes.id, Number(body.typeId)));
+    if (!type) return c.json({ error: "Escolha o tipo de atividade." }, 400);
+    const text = typeof body.text === "string" ? body.text.slice(0, 200_000) : "";
+    const repeat = body.repeatYearly === true;
+    const stores = list(body.stores, 20, STORES);
+    const responsibles = list(body.responsibles, 20);
+    const thisYear = Number(new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }).slice(0, 4));
+    const birthday = type.name.toLowerCase() === BIRTHDAY_TYPE.toLowerCase();
+
+    const existing = await db.select({ title: activities.title, date: activities.date, recurrence: activities.recurrence }).from(activities).where(eq(activities.typeId, type.id));
+    const fullKeys = new Set(existing.map((e) => `${e.title.toLowerCase()}|${e.date}`));
+    const yearlyKeys = new Set(existing.filter((e) => e.recurrence === "yearly").map((e) => `${e.title.toLowerCase()}|${e.date.slice(5)}`));
+
+    const toInsert: (typeof activities.$inferInsert)[] = [];
+    const invalid: string[] = [];
+    let skipped = 0;
+    let total = 0;
+    for (const raw of text.split(/\r?\n/)) {
+      if (!raw.trim()) continue;
+      total++;
+      const row = parseImportLine(raw, birthday);
+      if (!row || "invalid" in row) {
+        invalid.push(row && "invalid" in row ? row.invalid : raw.trim().slice(0, 60));
+        continue;
+      }
+      const mm = String(row.month).padStart(2, "0");
+      const dd = String(row.day).padStart(2, "0");
+      // Sem ano e repetindo: ano-base 2000 (bissexto), como nos aniversários. Sem ano e sem repetir: ano atual.
+      const date = `${row.year ?? (repeat ? 2000 : thisYear)}-${mm}-${dd}`;
+      if (!isoDate(date)) {
+        invalid.push(raw.trim().slice(0, 60));
+        continue;
+      }
+      const recurrence = repeat ? "yearly" : "none";
+      const key = `${row.title.toLowerCase()}|${date}`;
+      const mdKey = `${row.title.toLowerCase()}|${date.slice(5)}`;
+      const dup = recurrence === "yearly" ? yearlyKeys.has(mdKey) || fullKeys.has(key) : fullKeys.has(key) || yearlyKeys.has(mdKey);
+      if (dup) {
+        skipped++;
+        continue;
+      }
+      fullKeys.add(key);
+      if (recurrence === "yearly") yearlyKeys.add(mdKey);
+      toInsert.push({ title: row.title, typeId: type.id, date, recurrence, stores, responsibles, createdBy: user.name });
+    }
+    if (total === 0) return c.json({ error: "Cole a lista de atividades para importar." }, 400);
+    if (!toInsert.length && skipped === 0) return c.json({ error: "Nenhuma linha válida. Use o formato: Título da atividade;DD/MM", invalid }, 400);
+    for (let i = 0; i < toInsert.length; i += 200) await db.insert(activities).values(toInsert.slice(i, i + 200));
+    if (toInsert.length) await log(user, "importou", "atividade", `${toInsert.length} atividades (${type.name})`);
+    return c.json({ added: toInsert.length, skipped, invalid });
   });
 
   /* ----- Histórico ----- */

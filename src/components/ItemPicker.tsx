@@ -110,7 +110,7 @@ export function ItemPicker({
                       <span className="picker-row-name">{i.name}</span>
                       <span className="picker-row-qty">
                         <b>{i.quantity}</b>
-                        <small>un disp.</small>
+                        <small>{disableEmpty && i.quantity < 1 ? "sem saldo" : "un disp."}</small>
                       </span>
                     </button>
                   );

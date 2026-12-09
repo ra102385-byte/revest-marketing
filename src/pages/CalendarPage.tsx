@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, MapPin, Palette, Pencil, Plus, Printer, Search, Users } from "lucide-react";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, Package, Palette, Pencil, Plus, Printer, Search, Upload, Users } from "lucide-react";
 import { api, type Activity, type ActivityType } from "../api";
 import { brDate, fromYmd, isDone, monthGrid, MONTHS, occursOn, todayYmd, WEEKDAYS } from "../calendar-lib";
 import { ActivityForm, DayModal, ImportModal, TypeModal, TypesManager } from "../components/CalendarModals";
+import { MaterialsBoard } from "../components/MaterialsBoard";
 import { useToast } from "../components/toast";
 import { collator } from "../lib";
 
@@ -41,6 +42,7 @@ export function CalendarPage() {
   const [managing, setManaging] = useState(false);
   const [dayModal, setDayModal] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [board, setBoard] = useState(false);
   const toast = useToast();
 
   const grid = useMemo(() => monthGrid(cursor.y, cursor.m), [cursor]);
@@ -170,7 +172,10 @@ export function CalendarPage() {
             <Palette size={15} /> Tipos de atividade
           </button>
           <button className="btn btn-ghost btn-sm" onClick={() => setImporting(true)}>
-            <MapPin size={15} /> Aniversários de cidades
+            <Upload size={15} /> Importar lista
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setBoard(true)}>
+            <Package size={15} /> Controle de Materiais
           </button>
         </div>
       </header>
@@ -387,6 +392,9 @@ export function CalendarPage() {
       )}
       {importing && (
         <ImportModal
+          types={types}
+          stores={stores}
+          people={people}
           onClose={() => setImporting(false)}
           onDone={() => {
             loadTypes();
@@ -394,6 +402,7 @@ export function CalendarPage() {
           }}
         />
       )}
+      {board && <MaterialsBoard stores={stores} onClose={() => setBoard(false)} onChanged={loadActivities} />}
       <div className="cal-print-title">
         {MONTHS[cursor.m]} {cursor.y} — Calendário Grupo Revest ({brDate(grid[0])} a {brDate(grid[41])})
       </div>

@@ -433,22 +433,65 @@ export function DayModal({
 
 /* ---------- Importar aniversários de cidades ---------- */
 
-export function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+const BIRTHDAY_TYPE = "Aniversários Cidades";
+
+/** Última coluna da linha sem ano (DD/MM): essas linhas se repetem todo ano por padrão. */
+const lineHasNoYear = (line: string) => {
+  const last = line.split(/\t|;|,/).pop()?.trim() ?? "";
+  return /^\d{1,2}\s*[\/.-]\s*\d{1,2}$/.test(last);
+};
+
+/** Importação em lote genérica: cola uma lista "Título;DD/MM" (ou "Cidade;UF;DD/MM") e escolhe o tipo de atividade. */
+export function ImportModal({
+  types,
+  stores,
+  people,
+  onClose,
+  onDone,
+}: {
+  types: ActivityType[];
+  stores: string[];
+  people: string[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [typeId, setTypeId] = useState<number | "">("");
   const [text, setText] = useState("");
+  const [repeat, setRepeat] = useState<boolean | null>(null); // null = automático (pela data digitada)
+  const [selStores, setSelStores] = useState<string[]>([]);
+  const [selPeople, setSelPeople] = useState<string[]>([]);
+  const [newPerson, setNewPerson] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
 
-  const summary = (r: { added: number; skipped: number; invalid?: string[] }) =>
-    `${r.added} cadastrado${r.added === 1 ? "" : "s"}, ${r.skipped} já existia${r.skipped === 1 ? "" : "m"}${r.invalid?.length ? `, ${r.invalid.length} linha(s) ignorada(s): ${r.invalid.slice(0, 3).join(" | ")}` : ""}.`;
+  const type = types.find((t) => t.id === typeId);
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  // Marcado por padrão quando a data vem só como DD/MM; desmarcado quando todas trazem o ano.
+  const autoRepeat = lines.length === 0 || lines.some(lineHasNoYear);
+  const repeatOn = repeat ?? autoRepeat;
+  const isBirthday = type?.name.toLowerCase() === BIRTHDAY_TYPE.toLowerCase();
+
+  const addPerson = (name: string) => {
+    const n = name.trim();
+    if (n && !selPeople.includes(n)) setSelPeople([...selPeople, n]);
+    setNewPerson("");
+  };
 
   async function run(fn: () => Promise<{ added: number; skipped: number; invalid?: string[] }>) {
     setBusy(true);
     setError("");
     setResult("");
     try {
-      setResult(summary(await fn()));
-      onDone();
+      const r = await fn();
+      const bad = r.invalid?.length ?? 0;
+      setResult(
+        `${r.added} item${r.added === 1 ? "" : "s"} importado${r.added === 1 ? "" : "s"}, ${r.skipped} duplicado${r.skipped === 1 ? "" : "s"} ignorado${r.skipped === 1 ? "" : "s"}` +
+          (bad ? `, ${bad} linha${bad === 1 ? "" : "s"} inválida${bad === 1 ? "" : "s"} (${r.invalid!.slice(0, 3).join(" | ")}${bad > 3 ? "…" : ""})` : "") +
+          ".",
+      );
+      if (r.added) setText("");
+      onDone(); // recarrega o calendário na hora
     } catch (err) {
       setError((err as Error).message);
     }
@@ -456,26 +499,99 @@ export function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: 
   }
 
   return (
-    <Modal title="Aniversários de cidades" subtitle="Cadastra os aniversários de município, que se repetem todo ano." onClose={onClose} wide>
+    <Modal title="Importar lista" subtitle="Cadastra várias atividades de uma vez, no tipo escolhido." onClose={onClose} wide>
       <div className="form">
-        <div className="import-box">
-          <b>Cidades já incluídas no sistema</b>
-          <p className="muted">Principais cidades do Paraná e de São Paulo. Não duplica o que já estiver cadastrado.</p>
-          <button className="btn btn-dark btn-sm" disabled={busy} onClick={() => run(() => api.seedBirthdays())}>
-            Carregar aniversários
-          </button>
-        </div>
-        <Field label="Importar lista própria" hint="Uma cidade por linha, no formato Cidade;UF;DD/MM — ex.: Sarandi;PR;26/11. Pode colar direto de uma planilha.">
-          <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Mandaguaçu;PR;26/11\nAraraquara;SP;22/08"} disabled={busy} />
+        <Field label="Tipo de atividade *">
+          <select className="input" value={typeId} onChange={(e) => setTypeId(e.target.value ? Number(e.target.value) : "")} required disabled={busy}>
+            <option value="">Escolha o tipo…</option>
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
         </Field>
+
+        {isBirthday && (
+          <div className="import-box">
+            <b>Cidades já incluídas no sistema</b>
+            <p className="muted">Principais cidades do Paraná e de São Paulo. Não duplica o que já estiver cadastrado.</p>
+            <button className="btn btn-dark btn-sm" disabled={busy} onClick={() => run(() => api.seedBirthdays())}>
+              Carregar aniversários
+            </button>
+          </div>
+        )}
+
+        <Field
+          label="Lista *"
+          hint="Uma atividade por linha: Título;DD/MM ou Título;DD/MM/AAAA. Para aniversários, também vale Cidade;UF;DD/MM. Pode colar direto de uma planilha."
+        >
+          <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Dia do Cliente;15/09\nMaringá;PR;10/05\nInauguração Loja Nova;02/03/2027"} disabled={busy} />
+        </Field>
+
+        <label className="check">
+          <input type="checkbox" checked={repeatOn} onChange={(e) => setRepeat(e.target.checked)} disabled={busy} />
+          Repetir todo ano
+          <span className="muted"> {repeat === null ? "(automático: marcado quando a data vem só como DD/MM)" : ""}</span>
+        </label>
+
+        <div className="field">
+          <span className="field-label">Lojas (opcional — nenhuma marcada = todas)</span>
+          <div className="chips chips-tight">
+            <button type="button" className={`chip ${selStores.length === 0 ? "is-active" : ""}`} onClick={() => setSelStores([])} disabled={busy}>
+              Todas
+            </button>
+            {stores.map((st) => (
+              <button type="button" key={st} className={`chip ${selStores.includes(st) ? "is-active" : ""}`} onClick={() => setSelStores((l) => (l.includes(st) ? l.filter((x) => x !== st) : [...l, st]))} disabled={busy}>
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Responsáveis (opcional — valem para todo o lote)</span>
+          <input
+            className="input"
+            value={newPerson}
+            onChange={(e) => setNewPerson(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addPerson(newPerson);
+              }
+            }}
+            placeholder="Digite um nome e pressione Enter"
+            disabled={busy}
+          />
+          <div className="chips chips-tight">
+            {selPeople.map((p) => (
+              <button type="button" key={p} className="chip is-active" onClick={() => setSelPeople((l) => l.filter((x) => x !== p))} disabled={busy} title="Clique para remover">
+                {p} ×
+              </button>
+            ))}
+            {people
+              .filter((p) => !selPeople.includes(p))
+              .map((p) => (
+                <button type="button" key={p} className="chip" onClick={() => addPerson(p)} disabled={busy}>
+                  + {p}
+                </button>
+              ))}
+          </div>
+        </div>
+
         {result && <p className="form-ok">{result}</p>}
         {error && <p className="form-error">{error}</p>}
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>
             Fechar
           </button>
-          <button className="btn btn-primary" disabled={busy || !text.trim()} onClick={() => run(() => api.importBirthdays(text))}>
-            Importar lista
+          <button
+            className="btn btn-primary"
+            disabled={busy || !typeId || !text.trim()}
+            onClick={() => run(() => api.importActivities({ typeId: Number(typeId), text, repeatYearly: repeatOn, stores: selStores, responsibles: selPeople }))}
+          >
+            {busy ? "Importando…" : `Importar${lines.length ? ` ${lines.length} linha${lines.length === 1 ? "" : "s"}` : ""}`}
           </button>
         </div>
       </div>

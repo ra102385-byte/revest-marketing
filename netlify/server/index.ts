@@ -849,7 +849,7 @@ app.post("/reservations/:id/return", async (c) => {
 /** Itens que podem ser vinculados a eventos (com foto de capa), para o formulário do calendário. */
 async function stockItems(sections: string[]) {
   const rows = await db
-    .select({ id: materials.id, name: materials.name, section: materials.section, quantity: materials.quantity })
+    .select({ id: materials.id, name: materials.name, section: materials.section, quantity: materials.quantity, location: materials.location })
     .from(materials)
     .where(inArray(materials.section, sections))
     .orderBy(materials.name);
@@ -865,6 +865,23 @@ async function stockItems(sections: string[]) {
 }
 
 app.get("/stock-items", async (c) => c.json(await stockItems(LINK_SECTIONS)));
+
+/**
+ * Quadro "Controle de Materiais" (no Calendário): o status vem das reservas, não é um campo salvo.
+ * Disponível = material com saldo; Em evento = reserva aberta dentro do prazo; Desmontar / Retornar = reserva vencida.
+ */
+app.get("/materials-board", async (c) => {
+  const items = await stockItems(["materiais"]);
+  const [meta, reservations] = await Promise.all([
+    db.select({ id: materials.id, category: materials.category }).from(materials).where(eq(materials.section, "materiais")),
+    db.select().from(materialReservations).where(eq(materialReservations.status, "reservado")).orderBy(materialReservations.endDate, materialReservations.id),
+  ]);
+  const catBy = new Map(meta.map((m) => [m.id, m.category]));
+  return c.json({
+    items: items.map(({ section: _s, ...i }) => ({ ...i, category: catBy.get(i.id) ?? "outro" })),
+    reservations: reservations.map(reservationOut),
+  });
+});
 
 /* ---------- Movimentação de estoque ---------- */
 
