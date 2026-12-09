@@ -147,7 +147,30 @@ export type AuditEntry = {
 export type VehicleInput = Pick<Vehicle, "plate" | "model" | "unit" | "driver" | "notes">;
 export type InspectionInput = { condition: Condition; inspector: string; notes: string; inspectedAt: string };
 
+// Dados que quase nunca mudam (lojas, tipos de atividade, usuários) ficam 60 s em memória: abrir o Calendário
+// de novo não refaz essas chamadas. Qualquer gravação (POST/PATCH/PUT/DELETE) limpa o cache na hora.
+const CACHEABLE = new Set(["/api/calendar/stores", "/api/calendar/types", "/api/users"]);
+const CACHE_MS = 60_000;
+const cache = new Map<string, { at: number; data: unknown }>();
+let cacheGen = 0;
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const isGet = !init?.method || init.method === "GET";
+  if (!isGet) {
+    cache.clear();
+    cacheGen++;
+  } else if (CACHEABLE.has(url)) {
+    const hit = cache.get(url);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.data as T;
+    const gen = cacheGen;
+    const data = await fetchJson<T>(url, init);
+    if (gen === cacheGen) cache.set(url, { at: Date.now(), data });
+    return data;
+  }
+  return fetchJson<T>(url, init);
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith("/api/auth/")) window.dispatchEvent(new Event("auth:expired"));

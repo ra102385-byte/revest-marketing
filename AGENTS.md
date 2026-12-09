@@ -67,3 +67,9 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 - Botão "Importar lista" (antes "Aniversários de cidades") abre `ImportModal` (CalendarModals.tsx): tipo obrigatório (todos os tipos cadastrados), lista `Título;DD/MM[/AAAA]` (3 colunas: `Aniversário de {Cidade}` se o tipo for "Aniversários Cidades", senão `{Col1} - {Col2}`), "Repetir todo ano" (automático: marcado quando há data só DD/MM), lojas e responsáveis do lote. Servidor: `POST /api/calendar/activities/import` (uma requisição para o lote; ignora duplicatas por tipo+título+data; um registro no histórico). Sem ano e repetindo, o ano-base é 2000 (como nos aniversários).
 - Botão "Controle de Materiais" abre `MaterialsBoard.tsx` (quadro de Materiais de MKT). O status NÃO é um campo salvo: vem das reservas (`GET /api/materials-board`). Disponível = saldo > 0; Em evento = reserva aberta com `end_date >= hoje`; Desmontar / Retornar = reserva vencida. Reservar (botão ou arrastar para "Em evento") usa `ReservationModal` (evento existente ou novo); retornar (botão ou arrastar para "Disponível") usa `POST /api/reservations/:id/return`. Filtros: tipo (categoria do cadastro) e local (lojas do calendário + outros locais existentes).
 - "Nova atividade" → materiais vinculados: lista TODOS os itens (Brindes, Consumíveis, Materiais de MKT), sem filtro por loja. Itens sem saldo aparecem desabilitados ("sem saldo") e não podem ser selecionados (`ItemPicker` com `disableEmpty`).
+
+## Desempenho
+
+- Páginas carregadas sob demanda (`React.lazy` em `App.tsx`) e aquecidas em segundo plano após o login; a página de retirada por QR não baixa o calendário.
+- `api.ts` guarda por 60 s só `/api/calendar/stores`, `/api/calendar/types` e `/api/users`; qualquer gravação limpa o cache. Não adicione dados de estoque a `CACHEABLE` (mudam o tempo todo).
+- `uploadAll` envia até 3 fotos ao mesmo tempo. `GET /api/vehicles` e `GET /api/materials` buscam suas tabelas em paralelo (`Promise.all`).

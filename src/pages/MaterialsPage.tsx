@@ -278,7 +278,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
                   <span>Sem fotos</span>
                 </div>
               ) : (
-                m.coverPhotoIds.map((id, idx) => <img key={id} src={materialPhotoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" />)
+                m.coverPhotoIds.map((id, idx) => <img key={id} src={materialPhotoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" decoding="async" />)
               )}
               {m.photoCount > 4 && <span className="mosaic-more">+{m.photoCount - 4}</span>}
             </div>

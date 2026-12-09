@@ -178,7 +178,7 @@ export function FleetPage() {
                 </div>
               ) : (
                 v.coverPhotoIds.map((id, idx) => (
-                  <img key={id} src={photoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" />
+                  <img key={id} src={photoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" decoding="async" />
                 ))
               )}
               {v.latestInspection && v.latestInspection.photoCount > 4 && (

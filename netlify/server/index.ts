@@ -54,8 +54,10 @@ app.onError((err, c) => {
 /* ---------- Veículos ---------- */
 
 app.get("/vehicles", async (c) => {
-  const allVehicles = await db.select().from(vehicles).orderBy(vehicles.plate);
-  const allInspections = await db.select().from(inspections).orderBy(desc(inspections.inspectedAt), desc(inspections.id));
+  const [allVehicles, allInspections] = await Promise.all([
+    db.select().from(vehicles).orderBy(vehicles.plate),
+    db.select().from(inspections).orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
+  ]);
 
   const latestByVehicle = new Map<number, (typeof allInspections)[number]>();
   const countByVehicle = new Map<number, number>();
@@ -507,7 +509,17 @@ app.get("/materials", async (c) => {
   if (!SECTIONS[section]) return c.json({ error: "Seção inválida." }, 400);
   const all = await db.select().from(materials).where(eq(materials.section, section)).orderBy(materials.name);
   const ids = all.map((m) => m.id);
-  const allPhotos = ids.length ? await db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.id) : [];
+  const cfg = SECTIONS[section];
+  // Fotos, vistorias e reservas dependem só dos ids: buscam juntas em vez de uma depois da outra.
+  const [allPhotos, inspectionRows, activeReservations] = await Promise.all([
+    ids.length ? db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.id) : Promise.resolve([]),
+    cfg.inspections && ids.length
+      ? db.select().from(materialInspections).where(inArray(materialInspections.materialId, ids)).orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
+      : Promise.resolve([]),
+    cfg.reservations && ids.length
+      ? db.select().from(materialReservations).where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")))
+      : Promise.resolve([]),
+  ]);
   const byMaterial = new Map<number, number[]>();
   for (const p of allPhotos) {
     const list = byMaterial.get(p.materialId) ?? [];
@@ -519,13 +531,8 @@ app.get("/materials", async (c) => {
   const latestByMaterial = new Map<number, typeof materialInspections.$inferSelect>();
   const countByMaterial = new Map<number, number>();
   const inspectionPhotoCount = new Map<number, number>();
-  if (SECTIONS[section].inspections && ids.length) {
-    const rows = await db
-      .select()
-      .from(materialInspections)
-      .where(inArray(materialInspections.materialId, ids))
-      .orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id));
-    for (const r of rows) {
+  if (inspectionRows.length) {
+    for (const r of inspectionRows) {
       if (!latestByMaterial.has(r.materialId)) latestByMaterial.set(r.materialId, r);
       countByMaterial.set(r.materialId, (countByMaterial.get(r.materialId) ?? 0) + 1);
     }
@@ -538,13 +545,9 @@ app.get("/materials", async (c) => {
 
   // Abas com reserva (Materiais de MKT): quanto está reservado e se há retorno atrasado.
   const reservedByMaterial = new Map<number, { qty: number; needsReturn: boolean }>();
-  if (SECTIONS[section].reservations && ids.length) {
-    const active = await db
-      .select()
-      .from(materialReservations)
-      .where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")));
+  if (activeReservations.length) {
     const today = todayBr();
-    for (const r of active) {
+    for (const r of activeReservations) {
       const cur = reservedByMaterial.get(r.materialId) ?? { qty: 0, needsReturn: false };
       cur.qty += r.quantity;
       cur.needsReturn ||= r.endDate < today;

@@ -124,15 +124,21 @@ export async function uploadAll(
   setProgress: (fn: (p: Record<string, "uploading" | "done" | "error">) => Record<string, "uploading" | "done" | "error">) => void,
 ) {
   let failed = 0;
-  for (const p of photos) {
-    setProgress((s) => ({ ...s, [p.key]: "uploading" }));
-    try {
-      await upload(inspectionId, p.file, p.angle);
-      setProgress((s) => ({ ...s, [p.key]: "done" }));
-    } catch {
-      failed++;
-      setProgress((s) => ({ ...s, [p.key]: "error" }));
+  let next = 0;
+  // Até 3 fotos ao mesmo tempo (comprime e envia): bem mais rápido que uma a uma, sem sobrecarregar o celular.
+  const worker = async () => {
+    while (next < photos.length) {
+      const p = photos[next++];
+      setProgress((s) => ({ ...s, [p.key]: "uploading" }));
+      try {
+        await upload(inspectionId, p.file, p.angle);
+        setProgress((s) => ({ ...s, [p.key]: "done" }));
+      } catch {
+        failed++;
+        setProgress((s) => ({ ...s, [p.key]: "error" }));
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, photos.length) }, worker));
   return failed;
 }

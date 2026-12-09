@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CalendarDays, Car, CupSoda, Frame, Gift, Megaphone, Signpost, Wrench } from "lucide-react";
-import { FleetPage } from "./pages/FleetPage";
-import { VehiclePage } from "./pages/VehiclePage";
-import { MaterialsPage } from "./pages/MaterialsPage";
-import { MaterialPage } from "./pages/MaterialPage";
-import { CalendarPage } from "./pages/CalendarPage";
 import { LoginPage } from "./pages/LoginPage";
-import { WithdrawPage } from "./pages/WithdrawPage";
+
+// Cada página vira um arquivo separado, baixado só quando é aberta: o carregamento inicial fica menor
+// (principalmente na página de retirada por QR Code, aberta no celular, que não precisa do calendário).
+const loadFleet = () => import("./pages/FleetPage");
+const loadVehicle = () => import("./pages/VehiclePage");
+const loadMaterials = () => import("./pages/MaterialsPage");
+const loadMaterial = () => import("./pages/MaterialPage");
+const loadCalendar = () => import("./pages/CalendarPage");
+const loadWithdraw = () => import("./pages/WithdrawPage");
+const FleetPage = lazy(() => loadFleet().then((m) => ({ default: m.FleetPage })));
+const VehiclePage = lazy(() => loadVehicle().then((m) => ({ default: m.VehiclePage })));
+const MaterialsPage = lazy(() => loadMaterials().then((m) => ({ default: m.MaterialsPage })));
+const MaterialPage = lazy(() => loadMaterial().then((m) => ({ default: m.MaterialPage })));
+const CalendarPage = lazy(() => loadCalendar().then((m) => ({ default: m.CalendarPage })));
+const WithdrawPage = lazy(() => loadWithdraw().then((m) => ({ default: m.WithdrawPage })));
+const PageFallback = () => <div className="detail-skeleton skeleton" />;
 import { QrPrintSheet, QrWidget } from "./components/QrCode";
 import { HistoryModal } from "./components/CalendarModals";
 import { UsersModal } from "./components/UsersModal";
@@ -46,7 +56,9 @@ export function App() {
   if (path === "/retirada") {
     return (
       <ToastProvider>
-        <WithdrawPage />
+        <Suspense fallback={<PageFallback />}>
+          <WithdrawPage />
+        </Suspense>
       </ToastProvider>
     );
   }
@@ -121,6 +133,14 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const inFleet = !!vehicleMatch || path === "/plotagens";
   const activeSection = itemSection ?? listSection;
 
+  // Com a tela já carregada, baixa as demais páginas em segundo plano para a troca de aba ser instantânea.
+  useEffect(() => {
+    const warm = () => [loadCalendar, loadMaterials, loadMaterial, loadFleet, loadVehicle].forEach((f) => f().catch(() => {}));
+    const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => number);
+    const id = idle ? idle(warm, { timeout: 4000 }) : window.setTimeout(warm, 2000);
+    return () => (idle ? (window as any).cancelIdleCallback?.(id) : window.clearTimeout(id));
+  }, []);
+
   // A página inicial depois do login é o calendário.
   useEffect(() => {
     if (path === "/") navigate("/calendario", true);
@@ -174,7 +194,9 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
           </div>
         </div>
       </header>
-      <main className="main">{page}</main>
+      <main className="main">
+        <Suspense fallback={<PageFallback />}>{page}</Suspense>
+      </main>
       <QrPrintSheet />
       {history && <HistoryModal onClose={() => setHistory(false)} />}
       {users && <UsersModal onClose={() => setUsers(false)} />}
