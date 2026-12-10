@@ -108,7 +108,7 @@ export type AppUser = { id: number; name: string; username: string };
 export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
 
 export type ActivityType = { id: number; name: string; color: string; createdAt: string };
-export type Recurrence = "none" | "yearly";
+export type Recurrence = "none" | "daily" | "weekdays" | "weekly" | "biweekly" | "monthly" | "yearly";
 export type Activity = {
   id: number;
   title: string;
@@ -116,6 +116,8 @@ export type Activity = {
   date: string;
   endDate: string | null;
   recurrence: Recurrence;
+  /** Última data da repetição (sem fim se vazio). Não vale para "yearly". */
+  repeatUntil: string | null;
   stores: string[];
   responsibles: string[];
   notes: string;
@@ -128,6 +130,7 @@ export type ActivityInput = {
   date: string;
   endDate: string | null;
   recurrence: Recurrence;
+  repeatUntil?: string | null;
   stores: string[];
   responsibles: string[];
   notes: string;

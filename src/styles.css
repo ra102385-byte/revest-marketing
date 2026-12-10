@@ -573,12 +573,15 @@ p { margin: 0; }
 /* ================= Calendário: lista do dia e materiais vinculados ================= */
 .day-list { max-height: 55vh; overflow-y: auto; margin-bottom: 14px; }
 .day-empty { padding: 18px 4px; text-align: center; }
-.day-card { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 12px 14px; border: 1.5px solid var(--line); border-left: 5px solid var(--tc); border-radius: 12px; background: #fff; text-align: left; cursor: pointer; }
+.day-card { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; margin-bottom: 8px; border: 1.5px solid var(--line); border-left: 5px solid var(--tc); border-radius: 12px; background: #fff; }
 .day-card:hover { background: color-mix(in srgb, var(--tc) 8%, white); }
+.day-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.day-check { flex-shrink: 0; width: 26px; height: 26px; margin-top: 1px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #c5c0b2; background: #fff; color: #fff; cursor: pointer; transition: border-color .12s, background .12s; }
+.day-check:hover { border-color: var(--c-otimo); }
+.day-card.is-done .day-check { border-color: var(--c-otimo); background: var(--c-otimo); }
 .day-card-top { display: flex; align-items: center; gap: 8px; }
 .day-card-title { flex: 1; min-width: 0; font-weight: 700; }
 .day-card.is-done .day-card-title { text-decoration: line-through; opacity: .6; }
-.day-card-check { color: var(--c-otimo); }
 .day-card-edit { color: var(--muted); }
 .day-card-type { align-self: flex-start; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--tc) 16%, white); color: var(--ink-2); }
 .day-card-notes { font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -647,3 +650,8 @@ p { margin: 0; }
 .board-qty { padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--c-otimo) 14%, white); color: var(--c-otimo); font: 700 12px var(--mono); white-space: nowrap; }
 .board-late { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--c-danificado); }
 @media (max-width: 900px) { .board { grid-template-columns: 1fr; } .board-side { position: static; flex-direction: row; flex-wrap: wrap; } .board-side h4 { width: 100%; } .board-cols { grid-template-columns: 1fr; } }
+
+.cal-list-row { display: flex; align-items: center; gap: 8px; }
+.cal-list-row .cal-list-item { flex: 1; min-width: 0; width: auto; }
+.day-check-sm { width: 22px; height: 22px; margin-top: 0; }
+.day-check-sm.is-on { border-color: var(--c-otimo); background: var(--c-otimo); }

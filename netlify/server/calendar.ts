@@ -19,7 +19,16 @@ export type EventLinks = {
 type EventLink = { materialId: number; quantity: number; name: string; section: string };
 
 export const STORES = ["Revest Maringá", "Revest Sarandi", "Revest Pvaí", "Revest Porto", "RED", "ATELIER", "E-commerce"];
-const RECURRENCES = ["none", "yearly"];
+const RECURRENCES = ["none", "daily", "weekdays", "weekly", "biweekly", "monthly", "yearly"];
+const RECURRENCE_LABEL: Record<string, string> = {
+  none: "",
+  daily: "Todo dia",
+  weekdays: "Dias úteis (seg a sex)",
+  weekly: "Toda semana",
+  biweekly: "A cada 2 semanas",
+  monthly: "Todo mês",
+  yearly: "Todo ano",
+};
 const BIRTHDAY_TYPE = "Aniversários Cidades";
 
 type Change = { field: string; from: string; to: string };
@@ -147,9 +156,12 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     if (!from || !to) return c.json({ error: "Informe o período (from e to)." }, 400);
     const all = await db.select().from(activities);
     return c.json(
-      all.filter((a) =>
-        a.recurrence === "yearly" ? yearlyInRange(a.date, from, to) : a.date <= to && (a.endDate ?? a.date) >= from,
-      ),
+      all.filter((a) => {
+        if (a.recurrence === "yearly") return yearlyInRange(a.date, from, to);
+        if (a.recurrence === "none") return a.date <= to && (a.endDate ?? a.date) >= from;
+        // Repetição (dia, semana, mês…): vale do primeiro dia até "repetir até" (ou sem fim). O app calcula cada ocorrência.
+        return a.date <= to && (!a.repeatUntil || a.repeatUntil >= from);
+      }),
     );
   });
 
@@ -165,6 +177,11 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     const [type] = Number.isInteger(typeId) ? await db.select().from(activityTypes).where(eq(activityTypes.id, typeId)) : [];
     if (!type) return { error: "Escolha o tipo da atividade." };
     const recurrence = RECURRENCES.includes(body.recurrence) ? body.recurrence : "none";
+    // "Repetir até" só vale para repetições que não são anuais.
+    const untilRaw = body.repeatUntil ? isoDate(body.repeatUntil) : null;
+    if (body.repeatUntil && !untilRaw) return { error: "Data de fim da repetição inválida." };
+    if (untilRaw && untilRaw < date) return { error: "A repetição não pode terminar antes da primeira data." };
+    const repeatUntil = recurrence === "none" || recurrence === "yearly" ? null : untilRaw;
     return {
       type,
       values: {
@@ -173,6 +190,7 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
         date,
         endDate: endRaw && endRaw !== date && recurrence === "none" ? endRaw : null,
         recurrence,
+        repeatUntil,
         stores: list(body.stores, 20, STORES),
         responsibles: list(body.responsibles, 20),
         notes: str(body.notes, 4000),
@@ -223,7 +241,7 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
       const value = !!body.done.value;
       const doneDates = value ? [...new Set([...before.doneDates, date])] : before.doneDates.filter((d) => d !== date);
       const [updated] = await db.update(activities).set({ doneDates }).where(eq(activities.id, id)).returning();
-      const label = before.recurrence === "yearly" ? `Concluída em ${brDate(date)}` : "Concluída";
+      const label = before.recurrence !== "none" ? `Concluída em ${brDate(date)}` : "Concluída";
       await log(user, "editou", "atividade", before.title, [{ field: label, from: value ? "(vazio)" : "Sim", to: value ? "Sim" : "(vazio)" }]);
       return c.json(updated);
     }
@@ -238,7 +256,8 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     diff("Tipo", oldType?.name ?? "", parsed.type.name);
     diff("Data", brDate(before.date), brDate(v.date));
     diff("Data final", brDate(before.endDate), brDate(v.endDate));
-    diff("Repetição", before.recurrence === "yearly" ? "Todo ano" : "", v.recurrence === "yearly" ? "Todo ano" : "");
+    diff("Repetição", RECURRENCE_LABEL[before.recurrence] ?? "", RECURRENCE_LABEL[v.recurrence] ?? "");
+    diff("Repetir até", brDate(before.repeatUntil), brDate(v.repeatUntil));
     diff("Lojas", before.stores.join(", "), v.stores.join(", "));
     diff("Responsáveis", before.responsibles.join(", "), v.responsibles.join(", "));
     diff("Observações", before.notes, v.notes);

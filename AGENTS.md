@@ -73,3 +73,8 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 - Páginas carregadas sob demanda (`React.lazy` em `App.tsx`) e aquecidas em segundo plano após o login; a página de retirada por QR não baixa o calendário.
 - `api.ts` guarda por 60 s só `/api/calendar/stores`, `/api/calendar/types` e `/api/users`; qualquer gravação limpa o cache. Não adicione dados de estoque a `CACHEABLE` (mudam o tempo todo).
 - `uploadAll` envia até 3 fotos ao mesmo tempo. `GET /api/vehicles` e `GET /api/materials` buscam suas tabelas em paralelo (`Promise.all`).
+
+## Repetição de atividades e concluir
+
+- `recurrence`: none | daily | weekdays | weekly | biweekly | monthly | yearly (mantenha `RECURRENCES` em `netlify/server/calendar.ts` e `RECURRENCE_OPTIONS`/`occursOn` em `src/calendar-lib.ts` em sincronia). `repeat_until` (coluna nova, nullable) = última data da repetição; não vale para yearly. Todo mês em dia inexistente (ex.: 31) cai no último dia do mês. A listagem do servidor devolve a atividade repetida de `date` até `repeat_until`; o app calcula cada ocorrência com `occursOn`. Vincular materiais continua só para evento sem repetição.
+- Concluir é por ocorrência (`done_dates`). O círculo nos cards do dia (`DayModal`) e na visualização em lista chama `toggleDone` (otimista, desfaz se falhar); o checkbox "Concluída" do formulário continua.

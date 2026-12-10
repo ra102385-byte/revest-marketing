@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, Package, Palette, Pencil, Plus, Printer, Search, Upload, Users } from "lucide-react";
+import { Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, Package, Palette, Pencil, Plus, Printer, Search, Upload, Users } from "lucide-react";
 import { api, type Activity, type ActivityType } from "../api";
 import { brDate, fromYmd, isDone, monthGrid, MONTHS, occursOn, todayYmd, WEEKDAYS } from "../calendar-lib";
 import { ActivityForm, DayModal, ImportModal, TypeModal, TypesManager } from "../components/CalendarModals";
@@ -110,6 +110,17 @@ export function CalendarPage() {
         .sort((a, b) => a.typeId - b.typeId || collator.compare(a.title, b.title)),
     [visible],
   );
+
+  /** Marca/desmarca a atividade como concluída naquele dia (atualiza na hora; se falhar, volta ao que estava). */
+  const toggleDone = (a: Activity, day: string) => {
+    const value = !isDone(a, day);
+    const apply = (list: Activity[], v: boolean) => list.map((x) => (x.id === a.id ? { ...x, doneDates: v ? [...new Set([...x.doneDates, day])] : x.doneDates.filter((d) => d !== day) } : x));
+    setActivities((l) => apply(l, value));
+    api.setActivityDone(a.id, day, value).catch((e) => {
+      setActivities((l) => apply(l, !value));
+      toast(e.message, "error");
+    });
+  };
 
   const step = (d: number) => setCursor(({ y, m }) => {
     const n = new Date(y, m + d, 1);
@@ -319,11 +330,16 @@ export function CalendarPage() {
                       {list.map((a) => {
                         const t = typeById.get(a.typeId);
                         return (
-                          <button key={a.id} className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => setForm({ activity: a, date: a.date, occurrence: day })}>
-                            <span className="cal-dot" />
-                            <span className="cal-list-title">{a.title}</span>
-                            <span className="cal-list-meta">{[t?.name, a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}</span>
-                          </button>
+                          <div key={a.id} className="cal-list-row">
+                            <button type="button" className={`day-check day-check-sm ${isDone(a, day) ? "is-on" : ""}`} onClick={() => toggleDone(a, day)} aria-pressed={isDone(a, day)} aria-label={isDone(a, day) ? "Marcar como não concluída" : "Marcar como concluída"} title={isDone(a, day) ? "Concluída — clique para desmarcar" : "Marcar como concluída"}>
+                              {isDone(a, day) && <Check size={13} strokeWidth={3} />}
+                            </button>
+                            <button className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => setForm({ activity: a, date: a.date, occurrence: day })}>
+                              <span className="cal-dot" />
+                              <span className="cal-list-title">{a.title}</span>
+                              <span className="cal-list-meta">{[t?.name, a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}</span>
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -388,6 +404,7 @@ export function CalendarPage() {
             setDayModal(null);
             setForm({ date: dayModal, occurrence: dayModal });
           }}
+          onToggleDone={(a) => toggleDone(a, dayModal)}
         />
       )}
       {importing && (

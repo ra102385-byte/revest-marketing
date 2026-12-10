@@ -199,7 +199,8 @@ export const activityTypes = pgTable("activity_types", {
 
 /**
  * Atividades do calendário. As datas são texto ISO (AAAA-MM-DD) para não sofrerem com fuso horário.
- * recurrence: none | yearly (aniversários de cidades repetem todo ano).
+ * recurrence: none | daily | weekdays | weekly | biweekly | monthly | yearly (aniversários de cidades repetem todo ano).
+ * repeat_until: última data (AAAA-MM-DD) em que a repetição ainda vale; NULL = sem fim. Não vale para yearly.
  * done_dates: datas (AAAA-MM-DD) das ocorrências marcadas como concluídas.
  */
 export const activities = pgTable(
@@ -213,6 +214,7 @@ export const activities = pgTable(
     date: text().notNull(),
     endDate: text("end_date"),
     recurrence: text().notNull().default("none"),
+    repeatUntil: text("repeat_until"),
     stores: text().array().notNull().default([]),
     responsibles: text().array().notNull().default([]),
     notes: text().notNull().default(""),

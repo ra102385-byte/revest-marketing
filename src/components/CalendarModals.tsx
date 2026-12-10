@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type Activity, type ActivityInput, type ActivityType, type AppUser, type AuditEntry, type PublicItem, type Recurrence } from "../api";
-import { brDate, isDone, MONTHS, PALETTE, WEEKDAYS } from "../calendar-lib";
+import { brDate, isDone, MONTHS, PALETTE, RECURRENCE_OPTIONS, WEEKDAYS } from "../calendar-lib";
 import { formatDateTime } from "../lib";
 import { ItemPicker } from "./ItemPicker";
 import { Field, Modal } from "./ui";
@@ -33,6 +33,9 @@ export function ActivityForm({
   const [date, setDate] = useState(activity?.date ?? initialDate);
   const [endDate, setEndDate] = useState(activity?.endDate ?? "");
   const [recurrence, setRecurrence] = useState<Recurrence>(activity?.recurrence ?? "none");
+  const [repeatUntil, setRepeatUntil] = useState(activity?.repeatUntil ?? "");
+  // Repetição por dia/semana/mês: a segunda data vira "Repetir até". No anual não há data final.
+  const repeatsUntil = recurrence !== "none" && recurrence !== "yearly";
   const [selStores, setSelStores] = useState<string[]>(activity?.stores ?? []);
   const [selPeople, setSelPeople] = useState<string[]>(activity?.responsibles ?? []);
   const [newPerson, setNewPerson] = useState("");
@@ -65,7 +68,7 @@ export function ActivityForm({
     setSaving(true);
     setError("");
     try {
-      const input: ActivityInput = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, stores: selStores, responsibles: selPeople, notes };
+      const input: ActivityInput = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, repeatUntil: repeatsUntil && repeatUntil ? repeatUntil : null, stores: selStores, responsibles: selPeople, notes };
       if (!activity && linkOn) {
         const filled = links.filter((l) => l.materialId !== "");
         if (!filled.length) throw new Error("Escolha ao menos um material ou desmarque “Vincular materiais a este evento”.");
@@ -93,7 +96,7 @@ export function ActivityForm({
   }
 
   async function remove() {
-    if (!activity || !confirm(`Excluir "${activity.title}"${activity.recurrence === "yearly" ? " (todos os anos)" : ""}?`)) return;
+    if (!activity || !confirm(`Excluir "${activity.title}"${activity.recurrence === "yearly" ? " (todos os anos)" : activity.recurrence !== "none" ? " (todas as repetições)" : ""}?`)) return;
     setSaving(true);
     try {
       await api.deleteActivity(activity.id);
@@ -121,7 +124,7 @@ export function ActivityForm({
             </select>
           </Field>
           <div className="form-row form-row-tight">
-            <Field label={recurrence === "yearly" ? "Data (dia/mês)" : "Data *"}>
+            <Field label={recurrence === "yearly" ? "Data (dia/mês)" : repeatsUntil ? "Primeira data *" : "Data *"}>
               <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} required disabled={saving} />
             </Field>
             {recurrence === "none" && (
@@ -129,22 +132,41 @@ export function ActivityForm({
                 <input type="date" className="input" value={endDate} min={date} onChange={(e) => setEndDate(e.target.value)} disabled={saving} />
               </Field>
             )}
+            {repeatsUntil && (
+              <Field label="Repetir até (opcional)">
+                <input type="date" className="input" value={repeatUntil} min={date} onChange={(e) => setRepeatUntil(e.target.value)} disabled={saving} />
+              </Field>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Repetir</span>
+          <div className="chips chips-tight" role="radiogroup" aria-label="Repetir">
+            {RECURRENCE_OPTIONS.map((o) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={recurrence === o.value}
+                key={o.value}
+                className={`chip chip-sm ${recurrence === o.value ? "is-active" : ""}`}
+                onClick={() => {
+                  setRecurrence(o.value);
+                  if (o.value !== "none") setLinkOn(false);
+                }}
+                disabled={saving}
+              >
+                {recurrence === o.value && <Check size={14} />}
+                {o.label}
+              </button>
+            ))}
           </div>
         </div>
 
         <div className="check-row">
           <label className="check">
-            <input type="checkbox" checked={recurrence === "yearly"} onChange={(e) => {
-                setRecurrence(e.target.checked ? "yearly" : "none");
-                if (e.target.checked) setLinkOn(false);
-              }}
-              disabled={saving}
-            />
-            Repete todo ano
-          </label>
-          <label className="check">
             <input type="checkbox" checked={done} onChange={(e) => setDone(e.target.checked)} disabled={saving} />
-            Concluída{activity?.recurrence === "yearly" ? ` (em ${brDate(occurrence)})` : ""}
+            Concluída{activity && recurrence !== "none" ? ` (em ${brDate(occurrence)})` : ""}
           </label>
         </div>
 
@@ -380,6 +402,7 @@ export function DayModal({
   onClose,
   onOpen,
   onNew,
+  onToggleDone,
 }: {
   day: string;
   items: Activity[];
@@ -387,6 +410,8 @@ export function DayModal({
   onClose: () => void;
   onOpen: (a: Activity) => void;
   onNew: () => void;
+  /** Marca/desmarca a atividade como concluída neste dia. */
+  onToggleDone: (a: Activity) => void;
 }) {
   const [y, m, d] = day.split("-").map(Number);
   const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
@@ -399,23 +424,27 @@ export function DayModal({
         {items.map((a) => {
           const t = typeById.get(a.typeId);
           return (
-            <button key={a.id} className={`day-card ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => onOpen(a)}>
-              <span className="day-card-top">
-                {isDone(a, day) && <Check size={16} className="day-card-check" />}
-                <span className="cal-dot" />
-                <span className="day-card-title">{a.title}</span>
-                <Pencil size={15} className="day-card-edit" />
-              </span>
-              {t && <span className="day-card-type">{t.name}</span>}
-              {a.notes && <span className="day-card-notes">{a.notes}</span>}
-              {a.stores.length > 0 && (
-                <span className="day-card-stores">
-                  {a.stores.map((s) => (
-                    <span key={s}>{shortStore(s)}</span>
-                  ))}
+            <div key={a.id} className={`day-card ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }}>
+              <button type="button" className="day-check" onClick={() => onToggleDone(a)} aria-pressed={isDone(a, day)} aria-label={isDone(a, day) ? "Marcar como não concluída" : "Marcar como concluída"} title={isDone(a, day) ? "Concluída — clique para desmarcar" : "Marcar como concluída"}>
+                {isDone(a, day) && <Check size={15} strokeWidth={3} />}
+              </button>
+              <button type="button" className="day-card-body" onClick={() => onOpen(a)}>
+                <span className="day-card-top">
+                  <span className="cal-dot" />
+                  <span className="day-card-title">{a.title}</span>
+                  <Pencil size={15} className="day-card-edit" />
                 </span>
-              )}
-            </button>
+                {t && <span className="day-card-type">{t.name}</span>}
+                {a.notes && <span className="day-card-notes">{a.notes}</span>}
+                {a.stores.length > 0 && (
+                  <span className="day-card-stores">
+                    {a.stores.map((s) => (
+                      <span key={s}>{shortStore(s)}</span>
+                    ))}
+                  </span>
+                )}
+              </button>
+            </div>
           );
         })}
       </div>
