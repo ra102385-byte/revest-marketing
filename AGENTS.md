@@ -78,3 +78,10 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 
 - `recurrence`: none | daily | weekdays | weekly | biweekly | monthly | yearly (mantenha `RECURRENCES` em `netlify/server/calendar.ts` e `RECURRENCE_OPTIONS`/`occursOn` em `src/calendar-lib.ts` em sincronia). `repeat_until` (coluna nova, nullable) = última data da repetição; não vale para yearly. Todo mês em dia inexistente (ex.: 31) cai no último dia do mês. A listagem do servidor devolve a atividade repetida de `date` até `repeat_until`; o app calcula cada ocorrência com `occursOn`. Vincular materiais continua só para evento sem repetição.
 - Concluir é por ocorrência (`done_dates`). O círculo nos cards do dia (`DayModal`) e na visualização em lista chama `toggleDone` (otimista, desfaz se falhar); o checkbox "Concluída" do formulário continua.
+
+## Capa única, fotos base × vistorias, localização por foto
+
+- Cards de listagem (todas as abas e Plotagens) usam `CoverPhoto` (`ui.tsx`): UMA foto 16:9 + badge "+N fotos". Material: capa = 1ª de `material_photos` por (`sort_order`, `id`). Veículo: capa = 1ª de `vehicle_photos` (fotos base, novas); veículo antigo sem foto base usa provisoriamente a foto mais antiga de vistoria (`coverPhoto.kind = "inspection"`) até ganhar uma foto base.
+- Fotos de vistoria NUNCA viram capa sozinhas. "Definir como capa" (ícone no Lightbox) é explícito: foto de vistoria é COPIADA para as fotos do item/veículo e passa à frente (`POST /api/photos/:id/make-cover`, `/api/material-inspection-photos/:id/make-cover`); foto base reordena (`.../make-cover`).
+- Detalhe do veículo e do item de Comunicação visual: seção 1 "Fotos do item/veículo" (base) e seção 2 "Vistorias" (`InspectionList`, sem fotos na lista). As fotos de cada vistoria só abrem ao clicar no card (`InspectionGallery`). Legendas: veículo = ângulo fixo (`angleLabel`); Comunicação visual = `notaLocalizacao` (coluna `material_inspection_photos.location_note`, campo "Localização" no modal de vistoria; a API devolve `{ id, url, notaLocalizacao }`).
+- Tabela nova `vehicle_photos`; migração `20261210120000_add_vehicle_photos_and_photo_notes`.

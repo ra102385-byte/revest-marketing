@@ -105,7 +105,15 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
 
   /* ----- Tipos ----- */
 
-  app.get("/calendar/types", async (c) => c.json(await db.select().from(activityTypes).orderBy(activityTypes.id)));
+  app.get("/calendar/types", async (c) => {
+    // Cada tipo vem com quantas atividades usam ele (a exclusão só é permitida com 0).
+    const [types, counts] = await Promise.all([
+      db.select().from(activityTypes).orderBy(activityTypes.id),
+      db.select({ typeId: activities.typeId, n: sql<number>`count(*)::int` }).from(activities).groupBy(activities.typeId),
+    ]);
+    const by = new Map(counts.map((x) => [x.typeId, x.n]));
+    return c.json(types.map((t) => ({ ...t, activityCount: by.get(t.id) ?? 0 })));
+  });
 
   app.post("/calendar/types", async (c) => {
     const body = await c.req.json().catch(() => ({}));

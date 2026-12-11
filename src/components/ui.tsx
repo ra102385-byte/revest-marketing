@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Camera, ImageOff, X } from "lucide-react";
 import { conditionLabel, type Condition } from "../lib";
 
 export function Plate({ plate, size = "md" }: { plate: string; size?: "sm" | "md" | "lg" }) {
@@ -117,4 +117,29 @@ export function Stat({
     );
   }
   return <div className={cls.replace("stat-btn", "")}>{body}</div>;
+}
+
+/**
+ * Capa do card de listagem: UMA foto (a primeira do item), em proporção fixa 16:9 e cortada com object-fit.
+ * O badge "+N fotos" fica no canto inferior direito, dentro da própria capa; o texto do card fica em outro bloco, abaixo.
+ */
+export function CoverPhoto({ src, count }: { src: string | null; count: number }) {
+  const extra = count - 1;
+  return (
+    <div className="card-cover">
+      {src ? (
+        <img src={src} alt="" loading="lazy" decoding="async" />
+      ) : (
+        <div className="card-cover-empty">
+          <ImageOff size={26} strokeWidth={1.5} />
+          <span>Sem fotos</span>
+        </div>
+      )}
+      {extra > 0 && (
+        <span className="card-cover-badge">
+          <Camera size={13} /> +{extra} foto{extra === 1 ? "" : "s"}
+        </span>
+      )}
+    </div>
+  );
 }

@@ -13,9 +13,15 @@ export type Vehicle = {
 
 export type VehicleSummary = Vehicle & {
   inspectionCount: number;
-  latestInspection: { id: number; condition: Condition; inspectedAt: string; photoCount: number } | null;
-  coverPhotoIds: number[];
+  latestInspection: { id: number; condition: Condition; inspectedAt: string } | null;
+  /** Capa do card: 1ª foto do veículo (base). Veículos antigos, sem foto base, usam a foto mais antiga de vistoria. */
+  coverPhoto: { kind: "base" | "inspection"; id: number } | null;
+  /** Total de fotos do veículo (base; ou de vistoria enquanto não houver foto base). */
+  photoCount: number;
 };
+
+/** Foto base do veículo (cadastro, sem ligação com vistoria). */
+export type VehiclePhoto = { id: number; createdAt: string };
 
 export type Photo = { id: number; angle: Angle; createdAt: string };
 
@@ -30,7 +36,7 @@ export type Inspection = {
   photos: Photo[];
 };
 
-export type VehicleDetail = Vehicle & { inspections: Inspection[] };
+export type VehicleDetail = Vehicle & { photos: VehiclePhoto[]; inspections: Inspection[] };
 
 export type Material = {
   id: number;
@@ -55,6 +61,8 @@ export type MaterialSummary = Material & {
   latestInspection: { id: number; condition: MaterialCondition; inspectedAt: string; photoCount: number } | null;
 };
 export type MaterialPhoto = { id: number; createdAt: string };
+/** Foto de vistoria de Comunicação visual: a nota de localização é a legenda na galeria. */
+export type InspectionPhoto = { id: number; url: string; notaLocalizacao: string; createdAt: string };
 export type MaterialInspection = {
   id: number;
   materialId: number;
@@ -63,7 +71,7 @@ export type MaterialInspection = {
   notes: string;
   inspectedAt: string;
   createdAt: string;
-  photos: MaterialPhoto[];
+  photos: InspectionPhoto[];
 };
 export type Reservation = {
   id: number;
@@ -107,7 +115,9 @@ export type PublicItem = { id: number; name: string; section: SectionKey; quanti
 export type AppUser = { id: number; name: string; username: string };
 export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
 
-export type ActivityType = { id: number; name: string; color: string; createdAt: string };
+export type ActivityType = {
+  /** Quantas atividades usam este tipo (só na listagem de tipos). */
+  activityCount?: number; id: number; name: string; color: string; createdAt: string };
 export type Recurrence = "none" | "daily" | "weekdays" | "weekly" | "biweekly" | "monthly" | "yearly";
 export type Activity = {
   id: number;
@@ -197,6 +207,17 @@ export const api = {
     request<Inspection>(`/api/vehicles/${vehicleId}/inspections`, json("POST", input)),
   deleteInspection: (id: number) => request(`/api/inspections/${id}`, { method: "DELETE" }),
   deletePhoto: (id: number) => request(`/api/photos/${id}`, { method: "DELETE" }),
+  async uploadVehiclePhoto(vehicleId: number, file: File) {
+    const blob = await compressImage(file);
+    const form = new FormData();
+    form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
+    return request<VehiclePhoto>(`/api/vehicles/${vehicleId}/photos`, { method: "POST", body: form });
+  },
+  deleteVehiclePhoto: (id: number) => request(`/api/vehicle-photos/${id}`, { method: "DELETE" }),
+  /** Foto base vira a capa. */
+  makeVehiclePhotoCover: (id: number) => request(`/api/vehicle-photos/${id}/make-cover`, { method: "POST" }),
+  /** Foto de vistoria vira a capa (é copiada para as fotos do veículo; a vistoria não muda). */
+  makeInspectionPhotoCover: (id: number) => request(`/api/photos/${id}/make-cover`, { method: "POST" }),
   async uploadPhoto(inspectionId: number, file: File, angle: Angle) {
     const blob = await compressImage(file);
     const form = new FormData();
@@ -211,6 +232,8 @@ export const api = {
   updateMaterial: (id: number, input: Partial<MaterialInput>) => request<Material>(`/api/materials/${id}`, json("PATCH", input)),
   deleteMaterial: (id: number) => request(`/api/materials/${id}`, { method: "DELETE" }),
   deleteMaterialPhoto: (id: number) => request(`/api/material-photos/${id}`, { method: "DELETE" }),
+  makeMaterialPhotoCover: (id: number) => request(`/api/material-photos/${id}/make-cover`, { method: "POST" }),
+  makeMaterialInspectionPhotoCover: (id: number) => request(`/api/material-inspection-photos/${id}/make-cover`, { method: "POST" }),
   async uploadMaterialPhoto(materialId: number, file: File) {
     const blob = await compressImage(file);
     const form = new FormData();
@@ -222,11 +245,12 @@ export const api = {
     request<MaterialInspection>(`/api/materials/${materialId}/inspections`, json("POST", input)),
   deleteMaterialInspection: (id: number) => request(`/api/material-inspections/${id}`, { method: "DELETE" }),
   deleteInspectionPhoto: (id: number) => request(`/api/material-inspection-photos/${id}`, { method: "DELETE" }),
-  async uploadInspectionPhoto(inspectionId: number, file: File) {
+  async uploadInspectionPhoto(inspectionId: number, file: File, notaLocalizacao = "") {
     const blob = await compressImage(file);
     const form = new FormData();
     form.append("photo", blob, file.name.replace(/\.\w+$/, "") + (blob.type === "image/jpeg" ? ".jpg" : ""));
-    return request<MaterialPhoto>(`/api/material-inspections/${inspectionId}/photos`, { method: "POST", body: form });
+    form.append("notaLocalizacao", notaLocalizacao);
+    return request<InspectionPhoto>(`/api/material-inspections/${inspectionId}/photos`, { method: "POST", body: form });
   },
 
   materialsBoard: () => request<BoardData>("/api/materials-board"),

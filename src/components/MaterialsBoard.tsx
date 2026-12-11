@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
-import { AlertTriangle, CalendarClock, CheckCircle2, MapPin, Undo2 } from "lucide-react";
+import { AlertTriangle, CalendarClock, MapPin, Undo2 } from "lucide-react";
 import { api, type BoardData, type BoardItem, type Reservation } from "../api";
 import { brDate } from "../calendar-lib";
 import { categoryLabel, collator } from "../lib";

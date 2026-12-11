@@ -33,6 +33,25 @@ export const inspections = pgTable(
 );
 
 /** Fotos de uma vistoria. O arquivo fica no Netlify Blobs (store "wrap-photos"), referenciado por blobKey. */
+/**
+ * Fotos "base" do veículo (cadastro), separadas das fotos de vistoria. A capa do veículo é a primeira por
+ * (sort_order, id). Arquivo no Netlify Blobs (store "wrap-photos", prefixo "vehicle-photos/").
+ */
+export const vehiclePhotos = pgTable(
+  "vehicle_photos",
+  {
+    id: serial().primaryKey(),
+    vehicleId: integer("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id, { onDelete: "cascade" }),
+    blobKey: text("blob_key").notNull(),
+    contentType: text("content_type").notNull().default("image/jpeg"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("vehicle_photos_vehicle_idx").on(t.vehicleId)],
+);
+
 export const photos = pgTable(
   "photos",
   {
@@ -82,6 +101,8 @@ export const materialPhotos = pgTable(
       .references(() => materials.id, { onDelete: "cascade" }),
     blobKey: text("blob_key").notNull(),
     contentType: text("content_type").notNull().default("image/jpeg"),
+    /** A capa do item é a primeira foto por (sort_order, id). "Definir como capa" usa um valor menor que o mínimo. */
+    sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("material_photos_material_idx").on(t.materialId)],
@@ -118,6 +139,8 @@ export const materialInspectionPhotos = pgTable(
       .references(() => materialInspections.id, { onDelete: "cascade" }),
     blobKey: text("blob_key").notNull(),
     contentType: text("content_type").notNull().default("image/jpeg"),
+    /** Onde fica a lona (ex.: "Quadra 1, Entrada"); vira a legenda da foto na galeria da vistoria. */
+    locationNote: text("location_note").notNull().default(""),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("material_inspection_photos_inspection_idx").on(t.inspectionId)],

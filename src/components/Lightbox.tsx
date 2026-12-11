@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ImageUp, Trash2, X } from "lucide-react";
 import type { Photo } from "../api";
 import { angleLabel, photoOriginalUrl, photoUrl } from "../lib";
 
@@ -11,6 +11,7 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
   caption,
   onClose,
   onDelete,
+  onMakeCover,
   srcFor = photoUrl,
   originalFor = photoOriginalUrl,
   labelFor = (p) => (p.angle ? angleLabel(p.angle) : "Foto"),
@@ -20,6 +21,8 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
   caption?: string;
   onClose: () => void;
   onDelete?: (p: P) => void;
+  /** Define esta foto como capa do item/veículo (só quando fizer sentido). */
+  onMakeCover?: (p: P) => void;
   srcFor?: (id: number, w: number, h?: number) => string;
   originalFor?: (id: number) => string;
   labelFor?: (p: P) => string;
@@ -57,6 +60,11 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
           <a className="icon-btn icon-btn-light" href={originalFor(photo.id)} target="_blank" rel="noreferrer" aria-label="Abrir original">
             <Download size={19} />
           </a>
+          {onMakeCover && (
+            <button className="icon-btn icon-btn-light" onClick={() => onMakeCover(photo)} aria-label="Definir como capa" title="Definir como capa">
+              <ImageUp size={19} />
+            </button>
+          )}
           {onDelete && (
             <button className="icon-btn icon-btn-light" onClick={() => onDelete(photo)} aria-label="Excluir foto">
               <Trash2 size={19} />

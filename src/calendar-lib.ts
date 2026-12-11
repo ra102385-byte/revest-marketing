@@ -36,6 +36,15 @@ const dayNumber = (s: string) => {
   return Math.round(Date.UTC(y, m - 1, d) / 86_400_000);
 };
 
+/** Soma `n` dias a uma data AAAA-MM-DD. */
+export function shiftDay(ymd: string, n: number) {
+  const d = new Date(`${ymd}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Quantos dias de `a` até `b` (AAAA-MM-DD). */
+export const daysBetween = (a: string, b: string) => dayNumber(b) - dayNumber(a);
+
 /**
  * A atividade acontece neste dia? Anuais repetem por dia/mês; as demais repetições contam a partir da
  * primeira data até "repetir até" (se houver). Todo mês em dia que não existe (ex.: 31) cai no último dia do mês.

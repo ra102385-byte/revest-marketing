@@ -27,6 +27,11 @@ export const photoUrl = (id: number, w = 800, h?: number) =>
   `/.netlify/images?url=${encodeURIComponent(`/api/photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
 export const photoOriginalUrl = (id: number) => `/api/photos/${id}`;
 
+/** Fotos "base" do veículo (cadastro), separadas das fotos de vistoria. */
+export const vehiclePhotoUrl = (id: number, w = 800, h?: number) =>
+  `/.netlify/images?url=${encodeURIComponent(`/api/vehicle-photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
+export const vehiclePhotoOriginalUrl = (id: number) => `/api/vehicle-photos/${id}`;
+
 export const formatDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 

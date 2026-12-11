@@ -37,7 +37,7 @@ export function CalendarPage() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
 
-  const [form, setForm] = useState<{ activity?: Activity; date: string; occurrence: string } | null>(null);
+  const [form, setForm] = useState<{ activity?: Activity; template?: Activity; date: string; occurrence: string } | null>(null);
   const [typeModal, setTypeModal] = useState<{ type?: ActivityType } | null>(null);
   const [managing, setManaging] = useState(false);
   const [dayModal, setDayModal] = useState<string | null>(null);
@@ -353,6 +353,7 @@ export function CalendarPage() {
       {form && (
         <ActivityForm
           activity={form.activity}
+          template={form.template}
           initialDate={form.date}
           occurrence={form.occurrence}
           types={types}
@@ -380,6 +381,17 @@ export function CalendarPage() {
         <TypesManager
           types={types}
           onClose={() => setManaging(false)}
+          onDelete={async (t) => {
+            if (t.activityCount) return toast(`“${t.name}” tem ${t.activityCount} atividade(s). Mude ou exclua essas atividades antes de apagar o tipo.`, "error");
+            if (!confirm(`Excluir o tipo “${t.name}”?`)) return;
+            try {
+              await api.deleteType(t.id);
+              toast("Tipo excluído.");
+              loadTypes();
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
           onEdit={(t) => {
             setManaging(false);
             setTypeModal({ type: t });
@@ -405,6 +417,19 @@ export function CalendarPage() {
             setForm({ date: dayModal, occurrence: dayModal });
           }}
           onToggleDone={(a) => toggleDone(a, dayModal)}
+          onDuplicate={(a) => {
+            setDayModal(null);
+            setForm({ template: a, date: dayModal, occurrence: dayModal });
+          }}
+          onDelete={async (a) => {
+            if (!confirm(`Excluir “${a.title}”${a.recurrence !== "none" ? " (todas as repetições)" : ""}?`)) return;
+            try {
+              await api.deleteActivity(a.id);
+              onChanged("Atividade excluída.");
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
         />
       )}
       {importing && (

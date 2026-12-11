@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Package, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type Activity, type ActivityInput, type ActivityType, type AppUser, type AuditEntry, type PublicItem, type Recurrence } from "../api";
-import { brDate, isDone, MONTHS, PALETTE, RECURRENCE_OPTIONS, WEEKDAYS } from "../calendar-lib";
+import { brDate, daysBetween, isDone, MONTHS, PALETTE, RECURRENCE_OPTIONS, shiftDay, WEEKDAYS } from "../calendar-lib";
 import { formatDateTime } from "../lib";
 import { ItemPicker } from "./ItemPicker";
 import { Field, Modal } from "./ui";
@@ -10,6 +10,7 @@ import { Field, Modal } from "./ui";
 
 export function ActivityForm({
   activity,
+  template,
   initialDate,
   occurrence,
   types,
@@ -19,6 +20,8 @@ export function ActivityForm({
   onSaved,
 }: {
   activity?: Activity;
+  /** Atividade copiada: abre como NOVA, já preenchida (a data é a do dia clicado). */
+  template?: Activity;
   initialDate: string;
   /** Dia em que a atividade foi aberta (vale para marcar "concluída" de aniversários anuais). */
   occurrence: string;
@@ -28,18 +31,19 @@ export function ActivityForm({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
-  const [title, setTitle] = useState(activity?.title ?? "");
-  const [typeId, setTypeId] = useState<number | "">(activity?.typeId ?? types.find((t) => t.name === "Atividades")?.id ?? types[0]?.id ?? "");
+  const base = activity ?? template;
+  const [title, setTitle] = useState(base?.title ?? "");
+  const [typeId, setTypeId] = useState<number | "">(base?.typeId ?? types.find((t) => t.name === "Atividades")?.id ?? types[0]?.id ?? "");
   const [date, setDate] = useState(activity?.date ?? initialDate);
-  const [endDate, setEndDate] = useState(activity?.endDate ?? "");
-  const [recurrence, setRecurrence] = useState<Recurrence>(activity?.recurrence ?? "none");
-  const [repeatUntil, setRepeatUntil] = useState(activity?.repeatUntil ?? "");
+  const [endDate, setEndDate] = useState(activity ? activity.endDate ?? "" : template?.endDate ? shiftDay(initialDate, daysBetween(template.date, template.endDate)) : "");
+  const [recurrence, setRecurrence] = useState<Recurrence>(base?.recurrence ?? "none");
+  const [repeatUntil, setRepeatUntil] = useState(activity ? activity.repeatUntil ?? "" : template?.repeatUntil ? shiftDay(initialDate, daysBetween(template.date, template.repeatUntil)) : "");
   // Repetição por dia/semana/mês: a segunda data vira "Repetir até". No anual não há data final.
   const repeatsUntil = recurrence !== "none" && recurrence !== "yearly";
-  const [selStores, setSelStores] = useState<string[]>(activity?.stores ?? []);
-  const [selPeople, setSelPeople] = useState<string[]>(activity?.responsibles ?? []);
+  const [selStores, setSelStores] = useState<string[]>(base?.stores ?? []);
+  const [selPeople, setSelPeople] = useState<string[]>(base?.responsibles ?? []);
   const [newPerson, setNewPerson] = useState("");
-  const [notes, setNotes] = useState(activity?.notes ?? "");
+  const [notes, setNotes] = useState(base?.notes ?? "");
   const [done, setDone] = useState(activity ? isDone(activity, occurrence) : false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -366,17 +370,24 @@ export function TypeModal({ type, onClose, onSaved }: { type?: ActivityType; onC
   );
 }
 
-export function TypesManager({ types, onClose, onEdit, onCreate }: { types: ActivityType[]; onClose: () => void; onEdit: (t: ActivityType) => void; onCreate: () => void }) {
+export function TypesManager({ types, onClose, onEdit, onCreate, onDelete }: { types: ActivityType[]; onClose: () => void; onEdit: (t: ActivityType) => void; onCreate: () => void; onDelete: (t: ActivityType) => void }) {
   return (
     <Modal title="Tipos de atividade" subtitle="Cada tipo tem uma cor própria no calendário." onClose={onClose}>
-      <ul className="user-list">
+      <ul className="type-list">
         {types.map((t) => (
-          <li key={t.id}>
-            <span className="type-row" style={{ ["--tc" as string]: t.color }}>
-              <span className="cal-dot" /> <b>{t.name}</b>
+          <li key={t.id} className="type-card" style={{ ["--tc" as string]: t.color }}>
+            <span className="cal-dot" />
+            <span className="type-card-main">
+              <b>{t.name}</b>
+              <small>
+                {t.activityCount ?? 0} atividade{t.activityCount === 1 ? "" : "s"}
+              </small>
             </span>
-            <button className="btn btn-ghost btn-sm" onClick={() => onEdit(t)}>
-              <Pencil size={14} /> Editar
+            <button className="icon-btn icon-btn-sm" onClick={() => onEdit(t)} aria-label={`Editar ${t.name}`} title="Editar">
+              <Pencil size={16} />
+            </button>
+            <button className="icon-btn icon-btn-sm" onClick={() => onDelete(t)} aria-label={`Excluir ${t.name}`} title="Excluir">
+              <Trash2 size={16} />
             </button>
           </li>
         ))}
@@ -403,6 +414,8 @@ export function DayModal({
   onOpen,
   onNew,
   onToggleDone,
+  onDuplicate,
+  onDelete,
 }: {
   day: string;
   items: Activity[];
@@ -412,6 +425,9 @@ export function DayModal({
   onNew: () => void;
   /** Marca/desmarca a atividade como concluída neste dia. */
   onToggleDone: (a: Activity) => void;
+  /** Copia a atividade para este dia (abre o formulário já preenchido). */
+  onDuplicate: (a: Activity) => void;
+  onDelete: (a: Activity) => void;
 }) {
   const [y, m, d] = day.split("-").map(Number);
   const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
@@ -432,7 +448,6 @@ export function DayModal({
                 <span className="day-card-top">
                   <span className="cal-dot" />
                   <span className="day-card-title">{a.title}</span>
-                  <Pencil size={15} className="day-card-edit" />
                 </span>
                 {t && <span className="day-card-type">{t.name}</span>}
                 {a.notes && <span className="day-card-notes">{a.notes}</span>}
@@ -444,6 +459,17 @@ export function DayModal({
                   </span>
                 )}
               </button>
+              <span className="day-card-tools">
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onDuplicate(a)} aria-label="Copiar atividade" title="Copiar">
+                  <Copy size={16} />
+                </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onOpen(a)} aria-label="Editar atividade" title="Editar">
+                  <Pencil size={16} />
+                </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onDelete(a)} aria-label="Excluir atividade" title="Excluir">
+                  <Trash2 size={16} />
+                </button>
+              </span>
             </div>
           );
         })}

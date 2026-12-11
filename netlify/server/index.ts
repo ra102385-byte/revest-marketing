@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { getStore } from "@netlify/blobs";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { activities, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehicles } from "../../db/schema.js";
+import { activities, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehiclePhotos, vehicles } from "../../db/schema.js";
 import { authMiddleware, authRoutes, currentUser, str, type Env } from "./auth.js";
 import { calendarRoutes, type EventLinks } from "./calendar.js";
 
@@ -54,9 +54,17 @@ app.onError((err, c) => {
 /* ---------- Veículos ---------- */
 
 app.get("/vehicles", async (c) => {
-  const [allVehicles, allInspections] = await Promise.all([
+  const [allVehicles, allInspections, basePhotos, legacyPhotos] = await Promise.all([
     db.select().from(vehicles).orderBy(vehicles.plate),
     db.select().from(inspections).orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
+    // Fotos "base" do veículo: a primeira (por ordem de capa) é a capa do card.
+    db.select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id }).from(vehiclePhotos).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id),
+    // Veículos antigos, sem foto base: capa provisória = foto mais antiga de vistoria (não muda a cada vistoria nova).
+    db
+      .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int`, n: sql<number>`count(*)::int` })
+      .from(photos)
+      .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+      .groupBy(inspections.vehicleId),
   ]);
 
   const latestByVehicle = new Map<number, (typeof allInspections)[number]>();
@@ -65,34 +73,22 @@ app.get("/vehicles", async (c) => {
     if (!latestByVehicle.has(insp.vehicleId)) latestByVehicle.set(insp.vehicleId, insp);
     countByVehicle.set(insp.vehicleId, (countByVehicle.get(insp.vehicleId) ?? 0) + 1);
   }
-
-  const latestIds = [...latestByVehicle.values()].map((i) => i.id);
-  const latestPhotos = latestIds.length
-    ? await db.select().from(photos).where(inArray(photos.inspectionId, latestIds)).orderBy(photos.id)
-    : [];
-  const photosByInspection = new Map<number, typeof latestPhotos>();
-  for (const p of latestPhotos) {
-    const list = photosByInspection.get(p.inspectionId) ?? [];
-    list.push(p);
-    photosByInspection.set(p.inspectionId, list);
-  }
+  const baseByVehicle = new Map<number, number[]>();
+  for (const p of basePhotos) baseByVehicle.set(p.vehicleId, [...(baseByVehicle.get(p.vehicleId) ?? []), p.id]);
+  const legacyByVehicle = new Map(legacyPhotos.map((p) => [p.vehicleId, p]));
 
   return c.json(
     allVehicles.map((v) => {
       const latest = latestByVehicle.get(v.id);
-      const latestPhotoList = latest ? photosByInspection.get(latest.id) ?? [] : [];
+      const base = baseByVehicle.get(v.id);
+      const legacy = legacyByVehicle.get(v.id);
       return {
         ...v,
         inspectionCount: countByVehicle.get(v.id) ?? 0,
-        latestInspection: latest
-          ? {
-              id: latest.id,
-              condition: latest.condition,
-              inspectedAt: latest.inspectedAt,
-              photoCount: latestPhotoList.length,
-            }
-          : null,
-        coverPhotoIds: latestPhotoList.slice(0, 4).map((p) => p.id),
+        latestInspection: latest ? { id: latest.id, condition: latest.condition, inspectedAt: latest.inspectedAt } : null,
+        // Capa e total de fotos do card: só as fotos do veículo (as de vistoria só entram quando ainda não há foto base).
+        coverPhoto: base?.length ? { kind: "base" as const, id: base[0] } : legacy ? { kind: "inspection" as const, id: legacy.id } : null,
+        photoCount: base?.length ? base.length : legacy?.n ?? 0,
       };
     }),
   );
@@ -129,8 +125,11 @@ app.get("/vehicles/:id", async (c) => {
     ? await db.select().from(photos).where(inArray(photos.inspectionId, ids)).orderBy(photos.id)
     : [];
 
+  const basePhotos = await db.select().from(vehiclePhotos).where(eq(vehiclePhotos.vehicleId, id)).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id);
+
   return c.json({
     ...vehicle,
+    photos: basePhotos.map((p) => ({ id: p.id, createdAt: p.createdAt })),
     inspections: vehicleInspections.map((i) => ({
       ...i,
       photos: vehiclePhotos
@@ -167,8 +166,9 @@ app.delete("/vehicles/:id", async (c) => {
     .from(photos)
     .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
     .where(eq(inspections.vehicleId, id));
+  const baseRows = await db.select({ blobKey: vehiclePhotos.blobKey }).from(vehiclePhotos).where(eq(vehiclePhotos.vehicleId, id));
   await db.delete(vehicles).where(eq(vehicles.id, id));
-  await Promise.all(rows.map((r) => photoStore.delete(r.blobKey)));
+  await Promise.all([...rows, ...baseRows].map((r) => photoStore.delete(r.blobKey)));
   return c.json({ ok: true });
 });
 
@@ -256,6 +256,77 @@ app.delete("/photos/:id", async (c) => {
   const [photo] = await db.delete(photos).where(eq(photos.id, id)).returning();
   if (photo) await photoStore.delete(photo.blobKey);
   return c.json({ ok: true });
+});
+
+/* ---------- Fotos base do veículo (cadastro, separadas das vistorias) ---------- */
+
+/** sort_order para uma foto virar a primeira (capa): um a menos que o menor atual. */
+async function frontVehicleSort(vehicleId: number) {
+  const [r] = await db.select({ m: sql<number>`coalesce(min(${vehiclePhotos.sortOrder}), 0)::int` }).from(vehiclePhotos).where(eq(vehiclePhotos.vehicleId, vehicleId));
+  return r.m - 1;
+}
+
+app.post("/vehicles/:id/photos", async (c) => {
+  const vehicleId = toId(c.req.param("id"));
+  if (!vehicleId) return c.json({ error: "Veículo não encontrado." }, 404);
+  const [vehicle] = await db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, vehicleId));
+  if (!vehicle) return c.json({ error: "Veículo não encontrado." }, 404);
+
+  const form = await c.req.formData();
+  const file = form.get("photo");
+  if (!(file instanceof File)) return c.json({ error: "Envie uma foto." }, 400);
+  if (!file.type.startsWith("image/")) return c.json({ error: "O arquivo precisa ser uma imagem." }, 400);
+  if (file.size > MAX_PHOTO_BYTES) return c.json({ error: "Foto muito grande (máx. 6 MB)." }, 413);
+
+  const blobKey = `vehicle-photos/${vehicleId}/${crypto.randomUUID()}`;
+  await photoStore.set(blobKey, await file.arrayBuffer());
+  const [created] = await db.insert(vehiclePhotos).values({ vehicleId, blobKey, contentType: file.type }).returning();
+  return c.json({ id: created.id, createdAt: created.createdAt }, 201);
+});
+
+app.get("/vehicle-photos/:id", async (c) => {
+  const id = toId(c.req.param("id"));
+  if (!id) return c.notFound();
+  const [photo] = await db.select().from(vehiclePhotos).where(eq(vehiclePhotos.id, id));
+  if (!photo) return c.notFound();
+  const data = await photoStore.get(photo.blobKey, { type: "stream" });
+  if (!data) return c.notFound();
+  return new Response(data, { headers: { "Content-Type": photo.contentType, "Cache-Control": "public, max-age=31536000, immutable" } });
+});
+
+app.delete("/vehicle-photos/:id", async (c) => {
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Foto não encontrada." }, 404);
+  const [photo] = await db.delete(vehiclePhotos).where(eq(vehiclePhotos.id, id)).returning();
+  if (photo) await photoStore.delete(photo.blobKey);
+  return c.json({ ok: true });
+});
+
+/** Foto base vira a capa (passa para a frente). */
+app.post("/vehicle-photos/:id/make-cover", async (c) => {
+  const id = toId(c.req.param("id"));
+  const [photo] = id ? await db.select().from(vehiclePhotos).where(eq(vehiclePhotos.id, id)) : [];
+  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
+  await db.update(vehiclePhotos).set({ sortOrder: await frontVehicleSort(photo.vehicleId) }).where(eq(vehiclePhotos.id, photo.id));
+  return c.json({ ok: true });
+});
+
+/** Foto de vistoria escolhida como capa: é COPIADA para as fotos do veículo (a vistoria fica como está). */
+app.post("/photos/:id/make-cover", async (c) => {
+  const id = toId(c.req.param("id"));
+  const [row] = id
+    ? await db.select({ photo: photos, vehicleId: inspections.vehicleId }).from(photos).innerJoin(inspections, eq(photos.inspectionId, inspections.id)).where(eq(photos.id, id))
+    : [];
+  if (!row) return c.json({ error: "Foto não encontrada." }, 404);
+  const data = await photoStore.get(row.photo.blobKey, { type: "arrayBuffer" });
+  if (!data) return c.json({ error: "Arquivo da foto não encontrado." }, 404);
+  const blobKey = `vehicle-photos/${row.vehicleId}/${crypto.randomUUID()}`;
+  await photoStore.set(blobKey, data);
+  const [created] = await db
+    .insert(vehiclePhotos)
+    .values({ vehicleId: row.vehicleId, blobKey, contentType: row.photo.contentType, sortOrder: await frontVehicleSort(row.vehicleId) })
+    .returning();
+  return c.json({ id: created.id, createdAt: created.createdAt }, 201);
 });
 
 /* ---------- Materiais de marketing ---------- */
@@ -503,6 +574,13 @@ async function releaseEventReservations(activityId: number, person: string) {
 }
 
 const materialPhotoOut = (p: typeof materialPhotos.$inferSelect) => ({ id: p.id, createdAt: p.createdAt });
+/** Foto de vistoria de Comunicação visual: { id, url, notaLocalizacao } (a nota é a legenda na galeria). */
+const inspectionPhotoOut = (p: typeof materialInspectionPhotos.$inferSelect) => ({
+  id: p.id,
+  url: `/api/material-inspection-photos/${p.id}`,
+  notaLocalizacao: p.locationNote,
+  createdAt: p.createdAt,
+});
 
 app.get("/materials", async (c) => {
   const section = str(c.req.query("section"), 30) || "materiais";
@@ -512,7 +590,7 @@ app.get("/materials", async (c) => {
   const cfg = SECTIONS[section];
   // Fotos, vistorias e reservas dependem só dos ids: buscam juntas em vez de uma depois da outra.
   const [allPhotos, inspectionRows, activeReservations] = await Promise.all([
-    ids.length ? db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.id) : Promise.resolve([]),
+    ids.length ? db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.sortOrder, materialPhotos.id) : Promise.resolve([]),
     cfg.inspections && ids.length
       ? db.select().from(materialInspections).where(inArray(materialInspections.materialId, ids)).orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
       : Promise.resolve([]),
@@ -604,7 +682,7 @@ app.get("/materials/:id", async (c) => {
   if (!id) return c.json({ error: "Material não encontrado." }, 404);
   const [material] = await db.select().from(materials).where(eq(materials.id, id));
   if (!material) return c.json({ error: "Material não encontrado." }, 404);
-  const list = await db.select().from(materialPhotos).where(eq(materialPhotos.materialId, id)).orderBy(materialPhotos.id);
+  const list = await db.select().from(materialPhotos).where(eq(materialPhotos.materialId, id)).orderBy(materialPhotos.sortOrder, materialPhotos.id);
 
   let inspectionList: unknown[] = [];
   if (SECTIONS[material.section]?.inspections) {
@@ -615,7 +693,7 @@ app.get("/materials/:id", async (c) => {
       .orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id));
     const rowIds = rows.map((r) => r.id);
     const ph = rowIds.length ? await db.select().from(materialInspectionPhotos).where(inArray(materialInspectionPhotos.inspectionId, rowIds)).orderBy(materialInspectionPhotos.id) : [];
-    inspectionList = rows.map((r) => ({ ...r, photos: ph.filter((p) => p.inspectionId === r.id).map(materialPhotoOut) }));
+    inspectionList = rows.map((r) => ({ ...r, photos: ph.filter((p) => p.inspectionId === r.id).map(inspectionPhotoOut) }));
   }
 
   let reservationList: unknown[] = [];
@@ -767,8 +845,11 @@ app.post("/material-inspections/:id/photos", async (c) => {
 
   const blobKey = `material-inspections/${inspectionId}/${crypto.randomUUID()}`;
   await photoStore.set(blobKey, await file.arrayBuffer());
-  const [created] = await db.insert(materialInspectionPhotos).values({ inspectionId, blobKey, contentType: file.type }).returning();
-  return c.json(materialPhotoOut(created), 201);
+  const [created] = await db
+    .insert(materialInspectionPhotos)
+    .values({ inspectionId, blobKey, contentType: file.type, locationNote: str(form.get("notaLocalizacao"), 120) })
+    .returning();
+  return c.json(inspectionPhotoOut(created), 201);
 });
 
 app.get("/material-inspection-photos/:id", async (c) => {
@@ -784,6 +865,43 @@ app.get("/material-inspection-photos/:id", async (c) => {
       "Cache-Control": "public, max-age=31536000, immutable",
     },
   });
+});
+
+/** sort_order para uma foto do item virar a primeira (capa). */
+async function frontMaterialSort(materialId: number) {
+  const [r] = await db.select({ m: sql<number>`coalesce(min(${materialPhotos.sortOrder}), 0)::int` }).from(materialPhotos).where(eq(materialPhotos.materialId, materialId));
+  return r.m - 1;
+}
+
+app.post("/material-photos/:id/make-cover", async (c) => {
+  const id = toId(c.req.param("id"));
+  const [photo] = id ? await db.select().from(materialPhotos).where(eq(materialPhotos.id, id)) : [];
+  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
+  await db.update(materialPhotos).set({ sortOrder: await frontMaterialSort(photo.materialId) }).where(eq(materialPhotos.id, photo.id));
+  return c.json({ ok: true });
+});
+
+/** Foto de vistoria escolhida como capa: é COPIADA para as fotos do item (a vistoria fica como está). */
+app.post("/material-inspection-photos/:id/make-cover", async (c) => {
+  const id = toId(c.req.param("id"));
+  const [row] = id
+    ? await db
+        .select({ photo: materialInspectionPhotos, materialId: materialInspections.materialId })
+        .from(materialInspectionPhotos)
+        .innerJoin(materialInspections, eq(materialInspectionPhotos.inspectionId, materialInspections.id))
+        .where(eq(materialInspectionPhotos.id, id))
+    : [];
+  if (!row) return c.json({ error: "Foto não encontrada." }, 404);
+  const data = await photoStore.get(row.photo.blobKey, { type: "arrayBuffer" });
+  if (!data) return c.json({ error: "Arquivo da foto não encontrado." }, 404);
+  const blobKey = `materials/${row.materialId}/${crypto.randomUUID()}`;
+  await photoStore.set(blobKey, data);
+  const [created] = await db
+    .insert(materialPhotos)
+    .values({ materialId: row.materialId, blobKey, contentType: row.photo.contentType, sortOrder: await frontMaterialSort(row.materialId) })
+    .returning();
+  await db.update(materials).set({ updatedAt: new Date() }).where(eq(materials.id, row.materialId));
+  return c.json(materialPhotoOut(created), 201);
 });
 
 app.delete("/material-inspection-photos/:id", async (c) => {
@@ -858,12 +976,13 @@ async function stockItems(sections: string[]) {
     .orderBy(materials.name);
   const covers = rows.length
     ? await db
-        .select({ materialId: materialPhotos.materialId, id: sql<number>`min(${materialPhotos.id})::int` })
+        .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
         .from(materialPhotos)
         .where(inArray(materialPhotos.materialId, rows.map((r) => r.id)))
-        .groupBy(materialPhotos.materialId)
+        .orderBy(materialPhotos.sortOrder, materialPhotos.id)
     : [];
-  const coverBy = new Map(covers.map((c) => [c.materialId, c.id]));
+  const coverBy = new Map<number, number>();
+  for (const c of covers) if (!coverBy.has(c.materialId)) coverBy.set(c.materialId, c.id);
   return rows.map((r) => ({ ...r, coverPhotoId: coverBy.get(r.id) ?? null }));
 }
 

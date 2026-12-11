@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, ImageOff, MapPin, Megaphone, Plus, Search } from "lucide-react";
+import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, MapPin, Megaphone, Plus, Search } from "lucide-react";
 import { api, type MaterialSummary } from "../api";
-import { ConditionBadge, EmptyState, Stat } from "../components/ui";
+import { ConditionBadge, CoverPhoto, EmptyState, Stat } from "../components/ui";
 import { MaterialForm } from "../components/MaterialForm";
 import { useToast } from "../components/toast";
 import { ALL_CATEGORIES, categoryLabel, collator, daysSince, MATERIAL_CONDITIONS, materialPhotoUrl, navigate, OVERDUE_DAYS, relativeDays, type MaterialCategory, type SectionConfig } from "../lib";
@@ -271,17 +271,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
               navigate(`${base}/${m.id}`);
             }}
           >
-            <div className={`mosaic mosaic-${Math.min(m.coverPhotoIds.length, 4)}`}>
-              {m.coverPhotoIds.length === 0 ? (
-                <div className="mosaic-empty">
-                  <ImageOff size={26} strokeWidth={1.5} />
-                  <span>Sem fotos</span>
-                </div>
-              ) : (
-                m.coverPhotoIds.map((id, idx) => <img key={id} src={materialPhotoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" decoding="async" />)
-              )}
-              {m.photoCount > 4 && <span className="mosaic-more">+{m.photoCount - 4}</span>}
-            </div>
+            <CoverPhoto src={m.coverPhotoIds[0] ? materialPhotoUrl(m.coverPhotoIds[0], 800, 450) : null} count={m.photoCount} />
             <div className="vehicle-card-body">
               <div className="vehicle-card-top">
                 {hasCategories ? <span className="category-tag">{categoryLabel(m.category)}</span> : <span />}

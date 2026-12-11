@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownUp, Car, ChevronDown, ImageOff, Plus, Search } from "lucide-react";
+import { AlertTriangle, ArrowDownUp, Car, ChevronDown, Plus, Search } from "lucide-react";
 import { api, type VehicleSummary } from "../api";
-import { ConditionBadge, EmptyState, Plate, Stat } from "../components/ui";
+import { ConditionBadge, CoverPhoto, EmptyState, Plate, Stat } from "../components/ui";
 import { VehicleForm } from "../components/VehicleForm";
 import { useToast } from "../components/toast";
-import { CONDITIONS, daysSince, navigate, OVERDUE_DAYS, photoUrl, relativeDays, type Condition } from "../lib";
+import { CONDITIONS, daysSince, navigate, OVERDUE_DAYS, photoUrl, relativeDays, vehiclePhotoUrl, type Condition } from "../lib";
 
 type Filter = "todos" | Condition | "sem_vistoria" | "atrasada";
 type SortKey = "plate" | "model" | "unit";
@@ -170,21 +170,10 @@ export function FleetPage() {
               navigate(`/veiculos/${v.id}`);
             }}
           >
-            <div className={`mosaic mosaic-${Math.min(v.coverPhotoIds.length, 4)}`}>
-              {v.coverPhotoIds.length === 0 ? (
-                <div className="mosaic-empty">
-                  <ImageOff size={26} strokeWidth={1.5} />
-                  <span>Sem fotos</span>
-                </div>
-              ) : (
-                v.coverPhotoIds.map((id, idx) => (
-                  <img key={id} src={photoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" decoding="async" />
-                ))
-              )}
-              {v.latestInspection && v.latestInspection.photoCount > 4 && (
-                <span className="mosaic-more">+{v.latestInspection.photoCount - 4}</span>
-              )}
-            </div>
+            <CoverPhoto
+              src={v.coverPhoto ? (v.coverPhoto.kind === "base" ? vehiclePhotoUrl(v.coverPhoto.id, 800, 450) : photoUrl(v.coverPhoto.id, 800, 450)) : null}
+              count={v.photoCount}
+            />
             <div className="vehicle-card-body">
               <div className="vehicle-card-top">
                 <Plate plate={v.plate} size="sm" />
