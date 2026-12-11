@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, MapPin, Palette, Pencil, Plus, Printer, Search, Users } from "lucide-react";
+import { Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid, List, Package, Palette, Pencil, Plus, Printer, Search, Upload, Users } from "lucide-react";
 import { api, type Activity, type ActivityType } from "../api";
 import { brDate, fromYmd, isDone, monthGrid, MONTHS, occursOn, todayYmd, WEEKDAYS } from "../calendar-lib";
 import { ActivityForm, DayModal, ImportModal, TypeModal, TypesManager } from "../components/CalendarModals";
+import { MaterialsBoard } from "../components/MaterialsBoard";
 import { useToast } from "../components/toast";
 import { collator } from "../lib";
 
@@ -36,11 +37,12 @@ export function CalendarPage() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
 
-  const [form, setForm] = useState<{ activity?: Activity; date: string; occurrence: string } | null>(null);
+  const [form, setForm] = useState<{ activity?: Activity; template?: Activity; date: string; occurrence: string } | null>(null);
   const [typeModal, setTypeModal] = useState<{ type?: ActivityType } | null>(null);
   const [managing, setManaging] = useState(false);
   const [dayModal, setDayModal] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [board, setBoard] = useState(false);
   const toast = useToast();
 
   const grid = useMemo(() => monthGrid(cursor.y, cursor.m), [cursor]);
@@ -109,6 +111,17 @@ export function CalendarPage() {
     [visible],
   );
 
+  /** Marca/desmarca a atividade como concluída naquele dia (atualiza na hora; se falhar, volta ao que estava). */
+  const toggleDone = (a: Activity, day: string) => {
+    const value = !isDone(a, day);
+    const apply = (list: Activity[], v: boolean) => list.map((x) => (x.id === a.id ? { ...x, doneDates: v ? [...new Set([...x.doneDates, day])] : x.doneDates.filter((d) => d !== day) } : x));
+    setActivities((l) => apply(l, value));
+    api.setActivityDone(a.id, day, value).catch((e) => {
+      setActivities((l) => apply(l, !value));
+      toast(e.message, "error");
+    });
+  };
+
   const step = (d: number) => setCursor(({ y, m }) => {
     const n = new Date(y, m + d, 1);
     return { y: n.getFullYear(), m: n.getMonth() };
@@ -170,7 +183,10 @@ export function CalendarPage() {
             <Palette size={15} /> Tipos de atividade
           </button>
           <button className="btn btn-ghost btn-sm" onClick={() => setImporting(true)}>
-            <MapPin size={15} /> Aniversários de cidades
+            <Upload size={15} /> Importar lista
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setBoard(true)}>
+            <Package size={15} /> Controle de Materiais
           </button>
         </div>
       </header>
@@ -279,7 +295,7 @@ export function CalendarPage() {
                   <div
                     key={day}
                     className={`cal-cell ${inMonth ? "" : "is-out"} ${day === today ? "is-today" : ""}`}
-                    onClick={() => setForm({ date: day, occurrence: day })}
+                    onClick={() => setDayModal(day)}
                   >
                     <span className="cal-daynum">{Number(day.slice(8))}</span>
                     {shown.map((a) => pill(a, day))}
@@ -314,11 +330,16 @@ export function CalendarPage() {
                       {list.map((a) => {
                         const t = typeById.get(a.typeId);
                         return (
-                          <button key={a.id} className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => setForm({ activity: a, date: a.date, occurrence: day })}>
-                            <span className="cal-dot" />
-                            <span className="cal-list-title">{a.title}</span>
-                            <span className="cal-list-meta">{[t?.name, a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}</span>
-                          </button>
+                          <div key={a.id} className="cal-list-row">
+                            <button type="button" className={`day-check day-check-sm ${isDone(a, day) ? "is-on" : ""}`} onClick={() => toggleDone(a, day)} aria-pressed={isDone(a, day)} aria-label={isDone(a, day) ? "Marcar como não concluída" : "Marcar como concluída"} title={isDone(a, day) ? "Concluída — clique para desmarcar" : "Marcar como concluída"}>
+                              {isDone(a, day) && <Check size={13} strokeWidth={3} />}
+                            </button>
+                            <button className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => setForm({ activity: a, date: a.date, occurrence: day })}>
+                              <span className="cal-dot" />
+                              <span className="cal-list-title">{a.title}</span>
+                              <span className="cal-list-meta">{[t?.name, a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}</span>
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -332,6 +353,7 @@ export function CalendarPage() {
       {form && (
         <ActivityForm
           activity={form.activity}
+          template={form.template}
           initialDate={form.date}
           occurrence={form.occurrence}
           types={types}
@@ -359,6 +381,17 @@ export function CalendarPage() {
         <TypesManager
           types={types}
           onClose={() => setManaging(false)}
+          onDelete={async (t) => {
+            if (t.activityCount) return toast(`“${t.name}” tem ${t.activityCount} atividade(s). Mude ou exclua essas atividades antes de apagar o tipo.`, "error");
+            if (!confirm(`Excluir o tipo “${t.name}”?`)) return;
+            try {
+              await api.deleteType(t.id);
+              toast("Tipo excluído.");
+              loadTypes();
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
           onEdit={(t) => {
             setManaging(false);
             setTypeModal({ type: t });
@@ -379,10 +412,31 @@ export function CalendarPage() {
             setDayModal(null);
             setForm({ activity: a, date: a.date, occurrence: dayModal });
           }}
+          onNew={() => {
+            setDayModal(null);
+            setForm({ date: dayModal, occurrence: dayModal });
+          }}
+          onToggleDone={(a) => toggleDone(a, dayModal)}
+          onDuplicate={(a) => {
+            setDayModal(null);
+            setForm({ template: a, date: dayModal, occurrence: dayModal });
+          }}
+          onDelete={async (a) => {
+            if (!confirm(`Excluir “${a.title}”${a.recurrence !== "none" ? " (todas as repetições)" : ""}?`)) return;
+            try {
+              await api.deleteActivity(a.id);
+              onChanged("Atividade excluída.");
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
         />
       )}
       {importing && (
         <ImportModal
+          types={types}
+          stores={stores}
+          people={people}
           onClose={() => setImporting(false)}
           onDone={() => {
             loadTypes();
@@ -390,6 +444,7 @@ export function CalendarPage() {
           }}
         />
       )}
+      {board && <MaterialsBoard stores={stores} onClose={() => setBoard(false)} onChanged={loadActivities} />}
       <div className="cal-print-title">
         {MONTHS[cursor.m]} {cursor.y} — Calendário Grupo Revest ({brDate(grid[0])} a {brDate(grid[41])})
       </div>

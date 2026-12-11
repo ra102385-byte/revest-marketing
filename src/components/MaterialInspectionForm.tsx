@@ -42,7 +42,7 @@ export function MaterialInspectionForm({
         notes,
         inspectedAt: new Date(`${date}T12:00:00`).toISOString(),
       });
-      const failed = await uploadAll(inspection.id, photos, (id, f) => api.uploadInspectionPhoto(id, f), setProgress);
+      const failed = await uploadAll(inspection.id, photos, (id, f, _a, note) => api.uploadInspectionPhoto(id, f, note), setProgress);
       onSaved(failed);
     } catch (err) {
       setError((err as Error).message);
@@ -82,6 +82,7 @@ export function MaterialInspectionForm({
             disabled={saving}
             progress={progress}
             showAngle={false}
+            showNote
             hint="ou escolha várias de uma vez — visão geral, cantos, ilhoses, trechos desbotados ou rasgados"
           />
         </div>
@@ -127,14 +128,14 @@ export function AddInspectionPhotosModal({ inspectionId, onClose, onSaved }: { i
 
   async function submit() {
     setSaving(true);
-    const failed = await uploadAll(inspectionId, photos, (id, f) => api.uploadInspectionPhoto(id, f), setProgress);
+    const failed = await uploadAll(inspectionId, photos, (id, f, _a, note) => api.uploadInspectionPhoto(id, f, note), setProgress);
     onSaved(failed);
   }
 
   return (
     <Modal title="Adicionar fotos" subtitle="As fotos são anexadas a esta vistoria" onClose={saving ? () => {} : onClose} wide>
       <div className="form">
-        <PhotoPicker photos={photos} onChange={setPhotos} disabled={saving} progress={progress} showAngle={false} hint="ou escolha várias de uma vez" />
+        <PhotoPicker photos={photos} onChange={setPhotos} disabled={saving} progress={progress} showAngle={false} showNote hint="ou escolha várias de uma vez" />
         <div className="form-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
             Cancelar

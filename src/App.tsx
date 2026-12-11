@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CalendarDays, Car, CupSoda, Frame, Gift, Megaphone, Signpost, Wrench } from "lucide-react";
-import { FleetPage } from "./pages/FleetPage";
-import { VehiclePage } from "./pages/VehiclePage";
-import { MaterialsPage } from "./pages/MaterialsPage";
-import { MaterialPage } from "./pages/MaterialPage";
-import { CalendarPage } from "./pages/CalendarPage";
 import { LoginPage } from "./pages/LoginPage";
-import { WithdrawPage } from "./pages/WithdrawPage";
+
+// Cada página vira um arquivo separado, baixado só quando é aberta: o carregamento inicial fica menor
+// (principalmente na página de retirada por QR Code, aberta no celular, que não precisa do calendário).
+const loadFleet = () => import("./pages/FleetPage");
+const loadVehicle = () => import("./pages/VehiclePage");
+const loadMaterials = () => import("./pages/MaterialsPage");
+const loadMaterial = () => import("./pages/MaterialPage");
+const loadCalendar = () => import("./pages/CalendarPage");
+const loadWithdraw = () => import("./pages/WithdrawPage");
+const FleetPage = lazy(() => loadFleet().then((m) => ({ default: m.FleetPage })));
+const VehiclePage = lazy(() => loadVehicle().then((m) => ({ default: m.VehiclePage })));
+const MaterialsPage = lazy(() => loadMaterials().then((m) => ({ default: m.MaterialsPage })));
+const MaterialPage = lazy(() => loadMaterial().then((m) => ({ default: m.MaterialPage })));
+const CalendarPage = lazy(() => loadCalendar().then((m) => ({ default: m.CalendarPage })));
+const WithdrawPage = lazy(() => loadWithdraw().then((m) => ({ default: m.WithdrawPage })));
+const PageFallback = () => <div className="detail-skeleton skeleton" />;
 import { QrPrintSheet, QrWidget } from "./components/QrCode";
 import { HistoryModal } from "./components/CalendarModals";
 import { UsersModal } from "./components/UsersModal";
@@ -34,9 +44,9 @@ const SECTION_ICONS: Record<SectionKey, ReactNode> = {
   materiais: <Megaphone size={17} />,
 };
 
-/** Abas em ordem alfabética (Plotagens fica na raiz, "/"). O calendário vem separado, depois delas. */
+/** Abas em ordem alfabética. O calendário vem separado, depois delas (e é a página inicial, "/"). */
 const TABS: { to: string; label: string; icon: ReactNode }[] = [
-  { to: "/", label: "Plotagens", icon: <Car size={17} /> },
+  { to: "/plotagens", label: "Plotagens", icon: <Car size={17} /> },
   ...SECTIONS.map((s) => ({ to: `/${s.slug}`, label: s.label, icon: SECTION_ICONS[s.key] })),
 ].sort((a, b) => collator.compare(a.label, b.label));
 
@@ -46,7 +56,9 @@ export function App() {
   if (path === "/retirada") {
     return (
       <ToastProvider>
-        <WithdrawPage />
+        <Suspense fallback={<PageFallback />}>
+          <WithdrawPage />
+        </Suspense>
       </ToastProvider>
     );
   }
@@ -117,15 +129,29 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const listSlug = path.match(/^\/([a-z-]+)\/?$/)?.[1];
   const itemSection = itemMatch ? sectionBySlug(itemMatch[1]) : undefined;
   const listSection = listSlug ? sectionBySlug(listSlug) : undefined;
-  const inCalendar = path === "/calendario";
+  const inCalendar = path === "/calendario" || path === "/";
+  const inFleet = !!vehicleMatch || path === "/plotagens";
   const activeSection = itemSection ?? listSection;
+
+  // Com a tela já carregada, baixa as demais páginas em segundo plano para a troca de aba ser instantânea.
+  useEffect(() => {
+    const warm = () => [loadCalendar, loadMaterials, loadMaterial, loadFleet, loadVehicle].forEach((f) => f().catch(() => {}));
+    const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => number);
+    const id = idle ? idle(warm, { timeout: 4000 }) : window.setTimeout(warm, 2000);
+    return () => (idle ? (window as any).cancelIdleCallback?.(id) : window.clearTimeout(id));
+  }, []);
+
+  // A página inicial depois do login é o calendário.
+  useEffect(() => {
+    if (path === "/") navigate("/calendario", true);
+  }, [path]);
 
   const page = useMemo(() => {
     if (vehicleMatch) return <VehiclePage key={vehicleMatch[1]} id={Number(vehicleMatch[1])} />;
     if (itemMatch && itemSection) return <MaterialPage key={`${itemSection.key}-${itemMatch[2]}`} id={Number(itemMatch[2])} section={itemSection} />;
     if (listSection) return <MaterialsPage key={listSection.key} section={listSection} />;
-    if (inCalendar) return <CalendarPage />;
-    return <FleetPage />;
+    if (inFleet) return <FleetPage />;
+    return <CalendarPage />;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
@@ -145,8 +171,6 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
     </a>
   );
 
-  const inFleet = !activeSection && !inCalendar;
-
   return (
     <div className="shell">
       <div className="userbar">
@@ -157,7 +181,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
       </div>
       <header className="topbar">
         <nav className="tabs" aria-label="Seções">
-          {TABS.map((t) => tab(t.to, t.to === "/" ? inFleet : activeSection?.slug === t.to.slice(1), t.icon, t.label))}
+          {TABS.map((t) => tab(t.to, t.to === "/plotagens" ? inFleet : activeSection?.slug === t.to.slice(1), t.icon, t.label))}
           <span className="tabs-divider" aria-hidden />
           {tab("/calendario", inCalendar, <CalendarDays size={17} />, "Calendário", "tab-calendar")}
         </nav>
@@ -170,7 +194,9 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
           </div>
         </div>
       </header>
-      <main className="main">{page}</main>
+      <main className="main">
+        <Suspense fallback={<PageFallback />}>{page}</Suspense>
+      </main>
       <QrPrintSheet />
       {history && <HistoryModal onClose={() => setHistory(false)} />}
       {users && <UsersModal onClose={() => setUsers(false)} />}

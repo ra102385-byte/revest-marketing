@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, Boxes, Calendar, ClipboardCheck, ImagePlus, MapPin, Megaphone, Pencil, Trash2 } from "lucide-react";
-import { api, type MaterialDetail, type MaterialInspection, type MaterialPhoto, type Movement } from "../api";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, Boxes, Calendar, CalendarClock, CalendarPlus, ClipboardCheck, ImagePlus, MapPin, Megaphone, Pencil, Trash2 } from "lucide-react";
+import { api, type InspectionPhoto, type MaterialDetail, type MaterialInspection, type MaterialPhoto, type Movement, type Reservation } from "../api";
 import { ConditionBadge, EmptyState } from "../components/ui";
 import { AddMaterialPhotosModal, MaterialForm } from "../components/MaterialForm";
 import { AddInspectionPhotosModal, MaterialInspectionForm } from "../components/MaterialInspectionForm";
+import { InspectionGallery, InspectionList, NoInspections } from "../components/InspectionKit";
 import { Lightbox } from "../components/Lightbox";
 import { MovementModal } from "../components/MovementModal";
+import { ReservationModal } from "../components/ReservationModal";
 import { useToast } from "../components/toast";
 import {
   categoryLabel,
-  conditionLabel,
   daysSince,
   formatDate,
   formatDateTime,
@@ -19,7 +20,6 @@ import {
   materialPhotoUrl,
   navigate,
   OVERDUE_DAYS,
-  relativeDays,
   type SectionConfig,
 } from "../lib";
 
@@ -33,8 +33,9 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
   const [movements, setMovements] = useState<Movement[] | null>(null);
   const [moving, setMoving] = useState<"entrada" | "saida" | null>(null);
   const [inspecting, setInspecting] = useState(false);
+  const [reserving, setReserving] = useState(false);
   const [addingTo, setAddingTo] = useState<number | null>(null);
-  const [inspViewer, setInspViewer] = useState<{ inspection: MaterialInspection; index: number } | null>(null);
+  const [galleryId, setGalleryId] = useState<number | null>(null); // vistoria aberta na galeria
   const toast = useToast();
 
   const loadMovements = useCallback(() => {
@@ -72,10 +73,23 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
     }
   }
 
+  async function confirmReturn(r: Reservation) {
+    if (!confirm(`Confirmar o retorno de ${r.quantity} un de “${material?.name}” (${r.eventTitle || "evento"})? A quantidade volta ao estoque.`)) return;
+    try {
+      await api.returnReservation(r.id);
+      toast("Retorno confirmado. Quantidade devolvida ao estoque.");
+      load();
+      loadMovements();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
   async function removeInspection(insp: MaterialInspection) {
     if (!confirm(`Excluir a vistoria de ${formatDate(insp.inspectedAt)} e suas ${insp.photos.length} fotos?`)) return;
     try {
       await api.deleteMaterialInspection(insp.id);
+      setGalleryId(null);
       toast("Vistoria excluída.");
       load();
     } catch (e) {
@@ -83,11 +97,32 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
     }
   }
 
-  async function removeInspectionPhoto(p: MaterialPhoto) {
-    if (!confirm("Excluir esta foto?")) return;
+  /** Ação explícita: a foto da vistoria vira capa do item (é copiada para as fotos do item). */
+  async function makeInspectionCover(p: InspectionPhoto) {
+    try {
+      await api.makeMaterialInspectionPhotoCover(p.id);
+      toast("Foto definida como capa do item.");
+      load();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  async function makeCover(p: MaterialPhoto) {
+    try {
+      await api.makeMaterialPhotoCover(p.id);
+      setViewer(null);
+      toast("Foto definida como capa.");
+      load();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  async function removeInspectionPhoto(p: InspectionPhoto) {
+    if (!confirm("Excluir esta foto da vistoria?")) return;
     try {
       await api.deleteInspectionPhoto(p.id);
-      setInspViewer(null);
       toast("Foto excluída.");
       load();
     } catch (e) {
@@ -111,8 +146,14 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
   if (!material) return <div className="detail-skeleton skeleton" />;
 
   const hasInspections = section.inspections;
-  const [latest, ...history] = material.inspections ?? [];
+  const inspections = material.inspections ?? [];
+  const latest = inspections[0];
+  const gallery = inspections.find((i) => i.id === galleryId) ?? null;
   const overdue = !!latest && daysSince(latest.inspectedAt) > OVERDUE_DAYS;
+  const reservations = material.reservations ?? [];
+  const activeReservations = reservations.filter((r) => r.status === "reservado");
+  const reservedQty = activeReservations.reduce((n, r) => n + r.quantity, 0);
+  const needsReturn = activeReservations.some((r) => r.needsReturn);
 
   return (
     <>
@@ -127,6 +168,12 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             <h1>{material.name}</h1>
             <div className="meta">
               {section.condition && <ConditionBadge condition={hasInspections ? latest?.condition : material.condition} />}
+              {section.reservations && reservedQty > 0 && (
+                <span className={`badge ${needsReturn ? "badge-return" : "badge-reserved"}`}>
+                  {needsReturn ? <AlertTriangle size={14} /> : <CalendarClock size={14} />}
+                  {needsReturn ? "Precisa retornar" : "Reservado"}
+                </span>
+              )}
               <span>
                 <Boxes size={15} /> {material.quantity} unidade{material.quantity === 1 ? "" : "s"}{section.movements ? " em estoque" : ""}
               </span>
@@ -171,77 +218,6 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
       </section>
       {material.notes && <p className="notes">{material.notes}</p>}
 
-      {hasInspections &&
-        (!latest ? (
-          <EmptyState
-            icon={<ClipboardCheck size={34} />}
-            title="Nenhuma vistoria ainda"
-            text="Como fica exposto, este item precisa ser vistoriado de tempos em tempos. Registre a primeira vistoria com fotos e o estado atual."
-            action={
-              <button className="btn btn-primary" onClick={() => setInspecting(true)}>
-                <ClipboardCheck size={18} /> Registrar vistoria
-              </button>
-            }
-          />
-        ) : (
-          <>
-            <section className={`current current-${latest.condition}`}>
-              <div className="current-info">
-                <span className="eyebrow">Estado atual do item</span>
-                <h2>{conditionLabel(latest.condition)}</h2>
-                <p className={overdue ? "overdue" : "muted"}>
-                  Vistoria de {formatDate(latest.inspectedAt)} ({relativeDays(latest.inspectedAt)})
-                  {overdue && " — recomendada nova vistoria"}
-                </p>
-                {latest.inspector && <p className="muted">Por {latest.inspector}</p>}
-                {latest.notes && <blockquote>{latest.notes}</blockquote>}
-                <div className="current-actions">
-                  <button className="btn btn-dark btn-sm" onClick={() => setAddingTo(latest.id)}>
-                    <ImagePlus size={15} /> Adicionar fotos
-                  </button>
-                  <button className="btn btn-ghost btn-sm" onClick={() => removeInspection(latest)}>
-                    <Trash2 size={15} /> Excluir vistoria
-                  </button>
-                </div>
-              </div>
-              <InspectionPhotoGrid photos={latest.photos} large onOpen={(index) => setInspViewer({ inspection: latest, index })} onAdd={() => setAddingTo(latest.id)} />
-            </section>
-
-            {history.length > 0 && (
-              <section className="history">
-                <h2 className="section-title">Histórico de vistorias</h2>
-                <ol className="timeline">
-                  {history.map((insp) => (
-                    <li key={insp.id} className="timeline-item">
-                      <span className={`timeline-dot dot-${insp.condition}`} />
-                      <div className="timeline-card">
-                        <header>
-                          <div>
-                            <ConditionBadge condition={insp.condition} />
-                            <span className="timeline-date">
-                              <Calendar size={14} /> {formatDate(insp.inspectedAt)}
-                            </span>
-                            {insp.inspector && <span className="muted">· {insp.inspector}</span>}
-                          </div>
-                          <div className="timeline-tools">
-                            <button className="icon-btn icon-btn-sm" onClick={() => setAddingTo(insp.id)} aria-label="Adicionar fotos">
-                              <ImagePlus size={16} />
-                            </button>
-                            <button className="icon-btn icon-btn-sm" onClick={() => removeInspection(insp)} aria-label="Excluir vistoria">
-                              <Trash2 size={16} />
-                            </button>
-                          </div>
-                        </header>
-                        {insp.notes && <p className="timeline-notes">{insp.notes}</p>}
-                        <InspectionPhotoGrid photos={insp.photos} onOpen={(index) => setInspViewer({ inspection: insp, index })} />
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            )}
-          </>
-        ))}
 
       {section.movements && (
         <>
@@ -249,16 +225,55 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             <div className="stock-balance">
               <span className="stock-label">Saldo em estoque</span>
               <span className="stock-num">{material.quantity}</span>
+              {section.reservations && reservedQty > 0 && <span className="stock-reserved">+ {reservedQty} reservado{reservedQty === 1 ? "" : "s"} para eventos (fora do estoque)</span>}
             </div>
             <div className="stock-actions">
               <button className="btn btn-dark" onClick={() => setMoving("saida")} disabled={material.quantity === 0}>
                 <ArrowUpFromLine size={17} /> Registrar saída
               </button>
+              {section.reservations && (
+                <button className="btn btn-ghost" onClick={() => setReserving(true)} disabled={material.quantity === 0}>
+                  <CalendarPlus size={17} /> Reservar para evento
+                </button>
+              )}
               <button className="btn btn-primary" onClick={() => setMoving("entrada")}>
                 <ArrowDownToLine size={17} /> Registrar entrada
               </button>
             </div>
           </section>
+          {section.reservations && reservations.length > 0 && (
+            <>
+              <h2 className="section-title">
+                Reservas para eventos <span className="muted">({activeReservations.length} ativa{activeReservations.length === 1 ? "" : "s"})</span>
+              </h2>
+              <ul className="res-list">
+                {reservations.map((r) => (
+                  <li key={r.id} className={`res-item ${r.needsReturn ? "is-late" : ""} ${r.status === "devolvido" ? "is-done" : ""}`}>
+                    <div className="res-main">
+                      <strong>{r.eventTitle || "Evento removido"}</strong>
+                      <span className="muted">
+                        {formatDate(r.startDate + "T12:00:00")}
+                        {r.endDate !== r.startDate ? ` a ${formatDate(r.endDate + "T12:00:00")}` : ""} · {r.quantity} un · por {r.reservedBy || "—"}
+                      </span>
+                      {r.status === "devolvido" && r.returnedAt && (
+                        <span className="muted">
+                          Retorno confirmado em {formatDate(r.returnedAt)} por {r.returnedBy || "—"}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`badge ${r.status === "devolvido" ? "badge-none" : r.needsReturn ? "badge-return" : "badge-reserved"}`}>
+                      {r.status === "devolvido" ? "Devolvido" : r.needsReturn ? "Precisa retornar" : "Reservado"}
+                    </span>
+                    {r.status === "reservado" && (
+                      <button className={`btn btn-sm ${r.needsReturn ? "btn-primary" : "btn-ghost"}`} onClick={() => confirmReturn(r)}>
+                        Confirmar retorno
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <h2 className="section-title">
             Movimentações <span className="muted">({movements?.length ?? 0})</span>
           </h2>
@@ -312,12 +327,38 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
           {material.photos.map((p, i) => (
             <li key={p.id}>
               <button onClick={() => setViewer(i)} aria-label={`Ver foto ${i + 1}`}>
-                <img src={materialPhotoUrl(p.id, 560, 420)} alt={`${material.name} — foto ${i + 1}`} loading="lazy" />
-                <span className="photo-tag">{formatDate(p.createdAt)}</span>
+                <img src={materialPhotoUrl(p.id, 560, 420)} alt={`${material.name} — foto ${i + 1}`} loading="lazy" decoding="async" />
+                <span className="photo-tag">{i === 0 ? "Capa" : formatDate(p.createdAt)}</span>
               </button>
             </li>
           ))}
         </ul>
+      )}
+
+      {/* Vistorias (Comunicação visual): as fotos de cada vistoria abrem ao clicar no card. */}
+      {hasInspections && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">
+              Vistorias <span className="muted">({inspections.length})</span>
+            </h2>
+            <button className="btn btn-primary btn-sm" onClick={() => setInspecting(true)}>
+              <ClipboardCheck size={15} /> Nova vistoria
+            </button>
+          </div>
+          {!latest ? (
+            <NoInspections
+              text="Como fica exposto, este item precisa ser vistoriado de tempos em tempos. Registre a primeira vistoria com fotos e o estado atual."
+              action={
+                <button className="btn btn-primary" onClick={() => setInspecting(true)}>
+                  <ClipboardCheck size={18} /> Registrar vistoria
+                </button>
+              }
+            />
+          ) : (
+            <InspectionList inspections={inspections} thumbFor={(p) => inspectionPhotoUrl(p.id, 240, 180)} onOpen={(i) => setGalleryId(i.id)} subject="do item" overdue={overdue} />
+          )}
+        </>
       )}
 
       {editing && (
@@ -339,6 +380,20 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
             setAdding(false);
             failed ? toast(`${failed} foto(s) falharam no envio.`, "error") : toast("Fotos adicionadas.");
             load();
+          }}
+        />
+      )}
+      {reserving && (
+        <ReservationModal
+          materialId={material.id}
+          name={material.name}
+          balance={material.quantity}
+          onClose={() => setReserving(false)}
+          onSaved={() => {
+            setReserving(false);
+            toast("Reserva registrada.");
+            load();
+            loadMovements();
           }}
         />
       )}
@@ -380,16 +435,18 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
           }}
         />
       )}
-      {inspViewer && (
-        <Lightbox
-          photos={inspViewer.inspection.photos}
-          startIndex={inspViewer.index}
-          caption={`${material.name} · ${formatDate(inspViewer.inspection.inspectedAt)}`}
-          onClose={() => setInspViewer(null)}
-          onDelete={removeInspectionPhoto}
+      {gallery && (
+        <InspectionGallery
+          inspection={gallery}
+          subtitle={material.name}
           srcFor={inspectionPhotoUrl}
           originalFor={inspectionPhotoOriginalUrl}
-          labelFor={(p) => `Vistoria · ${formatDate(p.createdAt)}`}
+          captionFor={(p) => p.notaLocalizacao}
+          onClose={() => setGalleryId(null)}
+          onAddPhotos={() => setAddingTo(gallery.id)}
+          onDeleteInspection={() => removeInspection(gallery)}
+          onDeletePhoto={removeInspectionPhoto}
+          onMakeCover={makeInspectionCover}
         />
       )}
       {viewer !== null && (
@@ -399,6 +456,7 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
           caption={material.name}
           onClose={() => setViewer(null)}
           onDelete={removePhoto}
+          onMakeCover={makeCover}
           srcFor={materialPhotoUrl}
           originalFor={materialPhotoOriginalUrl}
           labelFor={(p) => `${section.label} · ${formatDate(p.createdAt)}`}
@@ -408,23 +466,3 @@ export function MaterialPage({ id, section }: { id: number; section: SectionConf
   );
 }
 
-function InspectionPhotoGrid({ photos, large, onOpen, onAdd }: { photos: MaterialPhoto[]; large?: boolean; onOpen: (i: number) => void; onAdd?: () => void }) {
-  if (photos.length === 0)
-    return (
-      <button className="photos-empty" onClick={onAdd} disabled={!onAdd}>
-        <ImagePlus size={24} strokeWidth={1.5} />
-        Nenhuma foto nesta vistoria{onAdd ? " — clique para adicionar" : ""}
-      </button>
-    );
-  return (
-    <ul className={`photo-grid ${large ? "photo-grid-lg" : ""}`}>
-      {photos.map((p, i) => (
-        <li key={p.id}>
-          <button onClick={() => onOpen(i)} aria-label={`Ver foto ${i + 1} da vistoria`}>
-            <img src={inspectionPhotoUrl(p.id, large ? 560 : 320, large ? 420 : 240)} alt={`Vistoria — foto ${i + 1}`} loading="lazy" />
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}

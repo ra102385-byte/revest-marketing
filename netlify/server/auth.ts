@@ -109,7 +109,7 @@ function registerFailure(key: string) {
 /** Rotas abertas: login/estado, retirada pelo QR Code e leitura das fotos (o Image CDN busca sem cookie). */
 function isPublic(method: string, path: string) {
   if (path.startsWith("/api/auth/") || path.startsWith("/api/public/")) return true;
-  if (method === "GET" && /^\/api\/(photos|material-photos|material-inspection-photos)\/\d+$/.test(path)) return true;
+  if (method === "GET" && /^\/api\/(photos|vehicle-photos|material-photos|material-inspection-photos)\/\d+$/.test(path)) return true;
   return false;
 }
 

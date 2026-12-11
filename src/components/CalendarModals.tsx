@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, type Activity, type ActivityType, type AppUser, type AuditEntry, type Recurrence } from "../api";
-import { brDate, isDone, MONTHS, PALETTE } from "../calendar-lib";
+import { Check, Copy, Package, Pencil, Plus, Trash2 } from "lucide-react";
+import { api, type Activity, type ActivityInput, type ActivityType, type AppUser, type AuditEntry, type PublicItem, type Recurrence } from "../api";
+import { brDate, daysBetween, isDone, MONTHS, PALETTE, RECURRENCE_OPTIONS, shiftDay, WEEKDAYS } from "../calendar-lib";
 import { formatDateTime } from "../lib";
+import { ItemPicker } from "./ItemPicker";
 import { Field, Modal } from "./ui";
 
 /* ---------- Atividade ---------- */
 
 export function ActivityForm({
   activity,
+  template,
   initialDate,
   occurrence,
   types,
@@ -18,6 +20,8 @@ export function ActivityForm({
   onSaved,
 }: {
   activity?: Activity;
+  /** Atividade copiada: abre como NOVA, já preenchida (a data é a do dia clicado). */
+  template?: Activity;
   initialDate: string;
   /** Dia em que a atividade foi aberta (vale para marcar "concluída" de aniversários anuais). */
   occurrence: string;
@@ -27,18 +31,32 @@ export function ActivityForm({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
-  const [title, setTitle] = useState(activity?.title ?? "");
-  const [typeId, setTypeId] = useState<number | "">(activity?.typeId ?? types.find((t) => t.name === "Atividades")?.id ?? types[0]?.id ?? "");
+  const base = activity ?? template;
+  const [title, setTitle] = useState(base?.title ?? "");
+  const [typeId, setTypeId] = useState<number | "">(base?.typeId ?? types.find((t) => t.name === "Atividades")?.id ?? types[0]?.id ?? "");
   const [date, setDate] = useState(activity?.date ?? initialDate);
-  const [endDate, setEndDate] = useState(activity?.endDate ?? "");
-  const [recurrence, setRecurrence] = useState<Recurrence>(activity?.recurrence ?? "none");
-  const [selStores, setSelStores] = useState<string[]>(activity?.stores ?? []);
-  const [selPeople, setSelPeople] = useState<string[]>(activity?.responsibles ?? []);
+  const [endDate, setEndDate] = useState(activity ? activity.endDate ?? "" : template?.endDate ? shiftDay(initialDate, daysBetween(template.date, template.endDate)) : "");
+  const [recurrence, setRecurrence] = useState<Recurrence>(base?.recurrence ?? "none");
+  const [repeatUntil, setRepeatUntil] = useState(activity ? activity.repeatUntil ?? "" : template?.repeatUntil ? shiftDay(initialDate, daysBetween(template.date, template.repeatUntil)) : "");
+  // Repetição por dia/semana/mês: a segunda data vira "Repetir até". No anual não há data final.
+  const repeatsUntil = recurrence !== "none" && recurrence !== "yearly";
+  const [selStores, setSelStores] = useState<string[]>(base?.stores ?? []);
+  const [selPeople, setSelPeople] = useState<string[]>(base?.responsibles ?? []);
   const [newPerson, setNewPerson] = useState("");
-  const [notes, setNotes] = useState(activity?.notes ?? "");
+  const [notes, setNotes] = useState(base?.notes ?? "");
   const [done, setDone] = useState(activity ? isDone(activity, occurrence) : false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // Materiais vinculados ao evento (só na criação).
+  const [linkOn, setLinkOn] = useState(false);
+  const [stock, setStock] = useState<PublicItem[] | null>(null);
+  const [stockError, setStockError] = useState("");
+  const [links, setLinks] = useState<{ key: number; materialId: number | ""; quantity: number | "" }[]>([{ key: 1, materialId: "", quantity: 1 }]);
+  useEffect(() => {
+    if (linkOn && !stock) api.stockItems().then(setStock).catch((e) => setStockError(e.message));
+  }, [linkOn, stock]);
+  const setLink = (key: number, patch: Partial<(typeof links)[number]>) => setLinks((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
 
   const allPeople = [...new Set([...people, ...selPeople])].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -54,7 +72,18 @@ export function ActivityForm({
     setSaving(true);
     setError("");
     try {
-      const input = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, stores: selStores, responsibles: selPeople, notes };
+      const input: ActivityInput = { title, typeId: Number(typeId), date, endDate: endDate || null, recurrence, repeatUntil: repeatsUntil && repeatUntil ? repeatUntil : null, stores: selStores, responsibles: selPeople, notes };
+      if (!activity && linkOn) {
+        const filled = links.filter((l) => l.materialId !== "");
+        if (!filled.length) throw new Error("Escolha ao menos um material ou desmarque “Vincular materiais a este evento”.");
+        for (const l of filled) {
+          const item = stock?.find((i) => i.id === l.materialId);
+          const qty = Number(l.quantity);
+          if (!item || !Number.isInteger(qty) || qty < 1) throw new Error("Informe uma quantidade válida em cada material.");
+          if (qty > item.quantity) throw new Error(`Saldo insuficiente de “${item.name}”: há ${item.quantity} em estoque.`);
+        }
+        input.materials = filled.map((l) => ({ materialId: l.materialId as number, quantity: Number(l.quantity) }));
+      }
       if (activity) {
         await api.updateActivity(activity.id, input);
         if (done !== isDone(activity, occurrence)) await api.setActivityDone(activity.id, occurrence, done);
@@ -71,7 +100,7 @@ export function ActivityForm({
   }
 
   async function remove() {
-    if (!activity || !confirm(`Excluir "${activity.title}"${activity.recurrence === "yearly" ? " (todos os anos)" : ""}?`)) return;
+    if (!activity || !confirm(`Excluir "${activity.title}"${activity.recurrence === "yearly" ? " (todos os anos)" : activity.recurrence !== "none" ? " (todas as repetições)" : ""}?`)) return;
     setSaving(true);
     try {
       await api.deleteActivity(activity.id);
@@ -99,7 +128,7 @@ export function ActivityForm({
             </select>
           </Field>
           <div className="form-row form-row-tight">
-            <Field label={recurrence === "yearly" ? "Data (dia/mês)" : "Data *"}>
+            <Field label={recurrence === "yearly" ? "Data (dia/mês)" : repeatsUntil ? "Primeira data *" : "Data *"}>
               <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} required disabled={saving} />
             </Field>
             {recurrence === "none" && (
@@ -107,17 +136,41 @@ export function ActivityForm({
                 <input type="date" className="input" value={endDate} min={date} onChange={(e) => setEndDate(e.target.value)} disabled={saving} />
               </Field>
             )}
+            {repeatsUntil && (
+              <Field label="Repetir até (opcional)">
+                <input type="date" className="input" value={repeatUntil} min={date} onChange={(e) => setRepeatUntil(e.target.value)} disabled={saving} />
+              </Field>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Repetir</span>
+          <div className="chips chips-tight" role="radiogroup" aria-label="Repetir">
+            {RECURRENCE_OPTIONS.map((o) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={recurrence === o.value}
+                key={o.value}
+                className={`chip chip-sm ${recurrence === o.value ? "is-active" : ""}`}
+                onClick={() => {
+                  setRecurrence(o.value);
+                  if (o.value !== "none") setLinkOn(false);
+                }}
+                disabled={saving}
+              >
+                {recurrence === o.value && <Check size={14} />}
+                {o.label}
+              </button>
+            ))}
           </div>
         </div>
 
         <div className="check-row">
           <label className="check">
-            <input type="checkbox" checked={recurrence === "yearly"} onChange={(e) => setRecurrence(e.target.checked ? "yearly" : "none")} disabled={saving} />
-            Repete todo ano
-          </label>
-          <label className="check">
             <input type="checkbox" checked={done} onChange={(e) => setDone(e.target.checked)} disabled={saving} />
-            Concluída{activity?.recurrence === "yearly" ? ` (em ${brDate(occurrence)})` : ""}
+            Concluída{activity && recurrence !== "none" ? ` (em ${brDate(occurrence)})` : ""}
           </label>
         </div>
 
@@ -159,6 +212,62 @@ export function ActivityForm({
             </span>
           </div>
         </div>
+
+        {!activity && recurrence === "none" && (
+          <div className="link-box">
+            <label className="check">
+              <input type="checkbox" checked={linkOn} onChange={(e) => setLinkOn(e.target.checked)} disabled={saving} />
+              <Package size={16} /> Vincular materiais a este evento
+            </label>
+            {linkOn && (
+              <div className="link-body">
+                {stockError && <p className="form-error">{stockError}</p>}
+                {links.map((l) => {
+                  const item = stock?.find((i) => i.id === l.materialId);
+                  return (
+                    <div key={l.key} className="link-line">
+                      <div className="link-row">
+                        <ItemPicker
+                          items={stock}
+                          value={l.materialId}
+                          onChange={(id) => setLink(l.key, { materialId: id })}
+                          disabled={saving}
+                          disableEmpty
+                          excludeIds={links.filter((x) => x.key !== l.key && x.materialId !== "").map((x) => x.materialId as number)}
+                        />
+                        <input
+                          className="input input-lg link-qty"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={item?.quantity}
+                          value={l.quantity}
+                          onChange={(e) => setLink(l.key, { quantity: e.target.value === "" ? "" : Number(e.target.value) })}
+                          aria-label="Quantidade"
+                          placeholder="Qtd"
+                          disabled={saving}
+                        />
+                        <button type="button" className="btn btn-ghost btn-icon" onClick={() => setLinks((x) => (x.length > 1 ? x.filter((y) => y.key !== l.key) : [{ key: l.key, materialId: "", quantity: 1 }]))} aria-label="Remover material" disabled={saving}>
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                      {item && (
+                        <small className={`link-hint ${item.section === "materiais" ? "is-reserve" : ""}`}>
+                          {item.section === "materiais"
+                            ? `Será reservado de ${brDate(date)}${endDate && endDate !== date ? ` a ${brDate(endDate)}` : ""}. Só volta ao estoque quando o retorno for confirmado.`
+                            : "Baixa definitiva no estoque ao salvar. Não há devolução."}
+                        </small>
+                      )}
+                    </div>
+                  );
+                })}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLinks((x) => [...x, { key: Math.max(...x.map((y) => y.key)) + 1, materialId: "", quantity: 1 }])} disabled={saving}>
+                  <Plus size={15} /> Adicionar item
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <Field label="Observações">
           <textarea className="input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={saving} />
@@ -261,17 +370,24 @@ export function TypeModal({ type, onClose, onSaved }: { type?: ActivityType; onC
   );
 }
 
-export function TypesManager({ types, onClose, onEdit, onCreate }: { types: ActivityType[]; onClose: () => void; onEdit: (t: ActivityType) => void; onCreate: () => void }) {
+export function TypesManager({ types, onClose, onEdit, onCreate, onDelete }: { types: ActivityType[]; onClose: () => void; onEdit: (t: ActivityType) => void; onCreate: () => void; onDelete: (t: ActivityType) => void }) {
   return (
     <Modal title="Tipos de atividade" subtitle="Cada tipo tem uma cor própria no calendário." onClose={onClose}>
-      <ul className="user-list">
+      <ul className="type-list">
         {types.map((t) => (
-          <li key={t.id}>
-            <span className="type-row" style={{ ["--tc" as string]: t.color }}>
-              <span className="cal-dot" /> <b>{t.name}</b>
+          <li key={t.id} className="type-card" style={{ ["--tc" as string]: t.color }}>
+            <span className="cal-dot" />
+            <span className="type-card-main">
+              <b>{t.name}</b>
+              <small>
+                {t.activityCount ?? 0} atividade{t.activityCount === 1 ? "" : "s"}
+              </small>
             </span>
-            <button className="btn btn-ghost btn-sm" onClick={() => onEdit(t)}>
-              <Pencil size={14} /> Editar
+            <button className="icon-btn icon-btn-sm" onClick={() => onEdit(t)} aria-label={`Editar ${t.name}`} title="Editar">
+              <Pencil size={16} />
+            </button>
+            <button className="icon-btn icon-btn-sm" onClick={() => onDelete(t)} aria-label={`Excluir ${t.name}`} title="Excluir">
+              <Trash2 size={16} />
             </button>
           </li>
         ))}
@@ -296,27 +412,75 @@ export function DayModal({
   typeById,
   onClose,
   onOpen,
+  onNew,
+  onToggleDone,
+  onDuplicate,
+  onDelete,
 }: {
   day: string;
   items: Activity[];
   typeById: Map<number, ActivityType>;
   onClose: () => void;
   onOpen: (a: Activity) => void;
+  onNew: () => void;
+  /** Marca/desmarca a atividade como concluída neste dia. */
+  onToggleDone: (a: Activity) => void;
+  /** Copia a atividade para este dia (abre o formulário já preenchido). */
+  onDuplicate: (a: Activity) => void;
+  onDelete: (a: Activity) => void;
 }) {
   const [y, m, d] = day.split("-").map(Number);
+  const wd = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+  const weekday = wd === "Sábado" || wd === "Domingo" ? wd : `${wd}-feira`;
+  const shortStore = (s: string) => s.replace(/^Revest /, "");
   return (
-    <Modal title={`${d} de ${MONTHS[m - 1]} de ${y}`} subtitle={`${items.length} atividade${items.length === 1 ? "" : "s"}`} onClose={onClose}>
+    <Modal title={`${weekday}, ${d} de ${MONTHS[m - 1].toLowerCase()} de ${y}`} onClose={onClose}>
       <div className="day-list">
+        {items.length === 0 && <p className="muted day-empty">Nenhuma atividade neste dia.</p>}
         {items.map((a) => {
           const t = typeById.get(a.typeId);
           return (
-            <button key={a.id} className={`cal-list-item ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }} onClick={() => onOpen(a)}>
-              <span className="cal-dot" />
-              <span className="cal-list-title">{a.title}</span>
-              <span className="cal-list-meta">{t?.name}</span>
-            </button>
+            <div key={a.id} className={`day-card ${isDone(a, day) ? "is-done" : ""}`} style={{ ["--tc" as string]: t?.color ?? "#64748b" }}>
+              <button type="button" className="day-check" onClick={() => onToggleDone(a)} aria-pressed={isDone(a, day)} aria-label={isDone(a, day) ? "Marcar como não concluída" : "Marcar como concluída"} title={isDone(a, day) ? "Concluída — clique para desmarcar" : "Marcar como concluída"}>
+                {isDone(a, day) && <Check size={15} strokeWidth={3} />}
+              </button>
+              <button type="button" className="day-card-body" onClick={() => onOpen(a)}>
+                <span className="day-card-top">
+                  <span className="cal-dot" />
+                  <span className="day-card-title">{a.title}</span>
+                </span>
+                {t && <span className="day-card-type">{t.name}</span>}
+                {a.notes && <span className="day-card-notes">{a.notes}</span>}
+                {a.stores.length > 0 && (
+                  <span className="day-card-stores">
+                    {a.stores.map((s) => (
+                      <span key={s}>{shortStore(s)}</span>
+                    ))}
+                  </span>
+                )}
+              </button>
+              <span className="day-card-tools">
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onDuplicate(a)} aria-label="Copiar atividade" title="Copiar">
+                  <Copy size={16} />
+                </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onOpen(a)} aria-label="Editar atividade" title="Editar">
+                  <Pencil size={16} />
+                </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => onDelete(a)} aria-label="Excluir atividade" title="Excluir">
+                  <Trash2 size={16} />
+                </button>
+              </span>
+            </div>
           );
         })}
+      </div>
+      <div className="form-actions">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>
+          Fechar
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onNew}>
+          <Plus size={17} /> Nova atividade
+        </button>
       </div>
     </Modal>
   );
@@ -324,22 +488,65 @@ export function DayModal({
 
 /* ---------- Importar aniversários de cidades ---------- */
 
-export function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+const BIRTHDAY_TYPE = "Aniversários Cidades";
+
+/** Última coluna da linha sem ano (DD/MM): essas linhas se repetem todo ano por padrão. */
+const lineHasNoYear = (line: string) => {
+  const last = line.split(/\t|;|,/).pop()?.trim() ?? "";
+  return /^\d{1,2}\s*[\/.-]\s*\d{1,2}$/.test(last);
+};
+
+/** Importação em lote genérica: cola uma lista "Título;DD/MM" (ou "Cidade;UF;DD/MM") e escolhe o tipo de atividade. */
+export function ImportModal({
+  types,
+  stores,
+  people,
+  onClose,
+  onDone,
+}: {
+  types: ActivityType[];
+  stores: string[];
+  people: string[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [typeId, setTypeId] = useState<number | "">("");
   const [text, setText] = useState("");
+  const [repeat, setRepeat] = useState<boolean | null>(null); // null = automático (pela data digitada)
+  const [selStores, setSelStores] = useState<string[]>([]);
+  const [selPeople, setSelPeople] = useState<string[]>([]);
+  const [newPerson, setNewPerson] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
 
-  const summary = (r: { added: number; skipped: number; invalid?: string[] }) =>
-    `${r.added} cadastrado${r.added === 1 ? "" : "s"}, ${r.skipped} já existia${r.skipped === 1 ? "" : "m"}${r.invalid?.length ? `, ${r.invalid.length} linha(s) ignorada(s): ${r.invalid.slice(0, 3).join(" | ")}` : ""}.`;
+  const type = types.find((t) => t.id === typeId);
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  // Marcado por padrão quando a data vem só como DD/MM; desmarcado quando todas trazem o ano.
+  const autoRepeat = lines.length === 0 || lines.some(lineHasNoYear);
+  const repeatOn = repeat ?? autoRepeat;
+  const isBirthday = type?.name.toLowerCase() === BIRTHDAY_TYPE.toLowerCase();
+
+  const addPerson = (name: string) => {
+    const n = name.trim();
+    if (n && !selPeople.includes(n)) setSelPeople([...selPeople, n]);
+    setNewPerson("");
+  };
 
   async function run(fn: () => Promise<{ added: number; skipped: number; invalid?: string[] }>) {
     setBusy(true);
     setError("");
     setResult("");
     try {
-      setResult(summary(await fn()));
-      onDone();
+      const r = await fn();
+      const bad = r.invalid?.length ?? 0;
+      setResult(
+        `${r.added} item${r.added === 1 ? "" : "s"} importado${r.added === 1 ? "" : "s"}, ${r.skipped} duplicado${r.skipped === 1 ? "" : "s"} ignorado${r.skipped === 1 ? "" : "s"}` +
+          (bad ? `, ${bad} linha${bad === 1 ? "" : "s"} inválida${bad === 1 ? "" : "s"} (${r.invalid!.slice(0, 3).join(" | ")}${bad > 3 ? "…" : ""})` : "") +
+          ".",
+      );
+      if (r.added) setText("");
+      onDone(); // recarrega o calendário na hora
     } catch (err) {
       setError((err as Error).message);
     }
@@ -347,26 +554,99 @@ export function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: 
   }
 
   return (
-    <Modal title="Aniversários de cidades" subtitle="Cadastra os aniversários de município, que se repetem todo ano." onClose={onClose} wide>
+    <Modal title="Importar lista" subtitle="Cadastra várias atividades de uma vez, no tipo escolhido." onClose={onClose} wide>
       <div className="form">
-        <div className="import-box">
-          <b>Cidades já incluídas no sistema</b>
-          <p className="muted">Principais cidades do Paraná e de São Paulo. Não duplica o que já estiver cadastrado.</p>
-          <button className="btn btn-dark btn-sm" disabled={busy} onClick={() => run(() => api.seedBirthdays())}>
-            Carregar aniversários
-          </button>
-        </div>
-        <Field label="Importar lista própria" hint="Uma cidade por linha, no formato Cidade;UF;DD/MM — ex.: Sarandi;PR;26/11. Pode colar direto de uma planilha.">
-          <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Mandaguaçu;PR;26/11\nAraraquara;SP;22/08"} disabled={busy} />
+        <Field label="Tipo de atividade *">
+          <select className="input" value={typeId} onChange={(e) => setTypeId(e.target.value ? Number(e.target.value) : "")} required disabled={busy}>
+            <option value="">Escolha o tipo…</option>
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
         </Field>
+
+        {isBirthday && (
+          <div className="import-box">
+            <b>Cidades já incluídas no sistema</b>
+            <p className="muted">Principais cidades do Paraná e de São Paulo. Não duplica o que já estiver cadastrado.</p>
+            <button className="btn btn-dark btn-sm" disabled={busy} onClick={() => run(() => api.seedBirthdays())}>
+              Carregar aniversários
+            </button>
+          </div>
+        )}
+
+        <Field
+          label="Lista *"
+          hint="Uma atividade por linha: Título;DD/MM ou Título;DD/MM/AAAA. Para aniversários, também vale Cidade;UF;DD/MM. Pode colar direto de uma planilha."
+        >
+          <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Dia do Cliente;15/09\nMaringá;PR;10/05\nInauguração Loja Nova;02/03/2027"} disabled={busy} />
+        </Field>
+
+        <label className="check">
+          <input type="checkbox" checked={repeatOn} onChange={(e) => setRepeat(e.target.checked)} disabled={busy} />
+          Repetir todo ano
+          <span className="muted"> {repeat === null ? "(automático: marcado quando a data vem só como DD/MM)" : ""}</span>
+        </label>
+
+        <div className="field">
+          <span className="field-label">Lojas (opcional — nenhuma marcada = todas)</span>
+          <div className="chips chips-tight">
+            <button type="button" className={`chip ${selStores.length === 0 ? "is-active" : ""}`} onClick={() => setSelStores([])} disabled={busy}>
+              Todas
+            </button>
+            {stores.map((st) => (
+              <button type="button" key={st} className={`chip ${selStores.includes(st) ? "is-active" : ""}`} onClick={() => setSelStores((l) => (l.includes(st) ? l.filter((x) => x !== st) : [...l, st]))} disabled={busy}>
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Responsáveis (opcional — valem para todo o lote)</span>
+          <input
+            className="input"
+            value={newPerson}
+            onChange={(e) => setNewPerson(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addPerson(newPerson);
+              }
+            }}
+            placeholder="Digite um nome e pressione Enter"
+            disabled={busy}
+          />
+          <div className="chips chips-tight">
+            {selPeople.map((p) => (
+              <button type="button" key={p} className="chip is-active" onClick={() => setSelPeople((l) => l.filter((x) => x !== p))} disabled={busy} title="Clique para remover">
+                {p} ×
+              </button>
+            ))}
+            {people
+              .filter((p) => !selPeople.includes(p))
+              .map((p) => (
+                <button type="button" key={p} className="chip" onClick={() => addPerson(p)} disabled={busy}>
+                  + {p}
+                </button>
+              ))}
+          </div>
+        </div>
+
         {result && <p className="form-ok">{result}</p>}
         {error && <p className="form-error">{error}</p>}
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>
             Fechar
           </button>
-          <button className="btn btn-primary" disabled={busy || !text.trim()} onClick={() => run(() => api.importBirthdays(text))}>
-            Importar lista
+          <button
+            className="btn btn-primary"
+            disabled={busy || !typeId || !text.trim()}
+            onClick={() => run(() => api.importActivities({ typeId: Number(typeId), text, repeatYearly: repeatOn, stores: selStores, responsibles: selPeople }))}
+          >
+            {busy ? "Importando…" : `Importar${lines.length ? ` ${lines.length} linha${lines.length === 1 ? "" : "s"}` : ""}`}
           </button>
         </div>
       </div>

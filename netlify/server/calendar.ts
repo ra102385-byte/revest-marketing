@@ -1,12 +1,34 @@
 import type { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { activities, activityTypes, auditLog } from "../../db/schema.js";
+import { activities, activityTypes, auditLog, materialReservations } from "../../db/schema.js";
 import { currentUser, str, type Env, type SessionUser } from "./auth.js";
 import { CITY_BIRTHDAYS } from "./birthdays.js";
 
+/** Materiais vinculados a um evento ao criá-lo (implementado em index.ts, onde ficam as regras de estoque). */
+export type EventLinks = {
+  validate: (raw: unknown) => Promise<{ ok: true; links: EventLink[] } | { ok: false; error: string }>;
+  apply: (
+    links: EventLink[],
+    activity: { id: number; title: string; date: string; endDate: string | null },
+    person: string,
+  ) => Promise<{ ok: true; summary: string[] } | { ok: false; status: 400 | 404 | 409; error: string }>;
+  /** Devolve ao estoque as reservas abertas do evento que está sendo excluído. */
+  release: (activityId: number, person: string) => Promise<{ ok: true; summary: string[] } | { ok: false; error: string }>;
+};
+type EventLink = { materialId: number; quantity: number; name: string; section: string };
+
 export const STORES = ["Revest Maringá", "Revest Sarandi", "Revest Pvaí", "Revest Porto", "RED", "ATELIER", "E-commerce"];
-const RECURRENCES = ["none", "yearly"];
+const RECURRENCES = ["none", "daily", "weekdays", "weekly", "biweekly", "monthly", "yearly"];
+const RECURRENCE_LABEL: Record<string, string> = {
+  none: "",
+  daily: "Todo dia",
+  weekdays: "Dias úteis (seg a sex)",
+  weekly: "Toda semana",
+  biweekly: "A cada 2 semanas",
+  monthly: "Todo mês",
+  yearly: "Todo ano",
+};
 const BIRTHDAY_TYPE = "Aniversários Cidades";
 
 type Change = { field: string; from: string; to: string };
@@ -60,12 +82,38 @@ async function importBirthdays(user: SessionUser, rows: { city: string; day: num
   return { added: toInsert.length, skipped: rows.length - toInsert.length };
 }
 
-export function calendarRoutes(app: Hono<Env>) {
+/** Uma linha da lista importada: "Título;DD/MM", "Título;DD/MM/AAAA" ou "Cidade;UF;DD/MM". */
+function parseImportLine(raw: string, birthdayType: boolean) {
+  const line = raw.trim();
+  if (!line) return null;
+  // Separador: tab ou ";" (vindo de planilha); só usa vírgula quando não há nenhum dos dois.
+  const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+  const parts = line.split(sep).map((p) => p.trim()).filter((p, i, a) => p || i === a.length - 1);
+  if (parts.length < 2) return { invalid: line.slice(0, 60) };
+  const m = parts[parts.length - 1].match(/^(\d{1,2})\s*[\/.-]\s*(\d{1,2})(?:\s*[\/.-]\s*(\d{4}|\d{2}))?$/);
+  const cols = parts.slice(0, -1).filter(Boolean);
+  if (!m || !cols.length) return { invalid: line.slice(0, 60) };
+  let title: string;
+  if (birthdayType) title = `Aniversário de ${cols[0].replace(/^Anivers[áa]rio de\s+/i, "")}`;
+  else title = cols.slice(0, 2).join(" - ");
+  const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : null;
+  return { title: title.slice(0, 200), day: Number(m[1]), month: Number(m[2]), year };
+}
+
+export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
   app.get("/calendar/stores", (c) => c.json(STORES));
 
   /* ----- Tipos ----- */
 
-  app.get("/calendar/types", async (c) => c.json(await db.select().from(activityTypes).orderBy(activityTypes.id)));
+  app.get("/calendar/types", async (c) => {
+    // Cada tipo vem com quantas atividades usam ele (a exclusão só é permitida com 0).
+    const [types, counts] = await Promise.all([
+      db.select().from(activityTypes).orderBy(activityTypes.id),
+      db.select({ typeId: activities.typeId, n: sql<number>`count(*)::int` }).from(activities).groupBy(activities.typeId),
+    ]);
+    const by = new Map(counts.map((x) => [x.typeId, x.n]));
+    return c.json(types.map((t) => ({ ...t, activityCount: by.get(t.id) ?? 0 })));
+  });
 
   app.post("/calendar/types", async (c) => {
     const body = await c.req.json().catch(() => ({}));
@@ -116,9 +164,12 @@ export function calendarRoutes(app: Hono<Env>) {
     if (!from || !to) return c.json({ error: "Informe o período (from e to)." }, 400);
     const all = await db.select().from(activities);
     return c.json(
-      all.filter((a) =>
-        a.recurrence === "yearly" ? yearlyInRange(a.date, from, to) : a.date <= to && (a.endDate ?? a.date) >= from,
-      ),
+      all.filter((a) => {
+        if (a.recurrence === "yearly") return yearlyInRange(a.date, from, to);
+        if (a.recurrence === "none") return a.date <= to && (a.endDate ?? a.date) >= from;
+        // Repetição (dia, semana, mês…): vale do primeiro dia até "repetir até" (ou sem fim). O app calcula cada ocorrência.
+        return a.date <= to && (!a.repeatUntil || a.repeatUntil >= from);
+      }),
     );
   });
 
@@ -134,6 +185,11 @@ export function calendarRoutes(app: Hono<Env>) {
     const [type] = Number.isInteger(typeId) ? await db.select().from(activityTypes).where(eq(activityTypes.id, typeId)) : [];
     if (!type) return { error: "Escolha o tipo da atividade." };
     const recurrence = RECURRENCES.includes(body.recurrence) ? body.recurrence : "none";
+    // "Repetir até" só vale para repetições que não são anuais.
+    const untilRaw = body.repeatUntil ? isoDate(body.repeatUntil) : null;
+    if (body.repeatUntil && !untilRaw) return { error: "Data de fim da repetição inválida." };
+    if (untilRaw && untilRaw < date) return { error: "A repetição não pode terminar antes da primeira data." };
+    const repeatUntil = recurrence === "none" || recurrence === "yearly" ? null : untilRaw;
     return {
       type,
       values: {
@@ -142,6 +198,7 @@ export function calendarRoutes(app: Hono<Env>) {
         date,
         endDate: endRaw && endRaw !== date && recurrence === "none" ? endRaw : null,
         recurrence,
+        repeatUntil,
         stores: list(body.stores, 20, STORES),
         responsibles: list(body.responsibles, 20),
         notes: str(body.notes, 4000),
@@ -151,13 +208,30 @@ export function calendarRoutes(app: Hono<Env>) {
 
   app.post("/calendar/activities", async (c) => {
     const user = currentUser(c);
-    const parsed = await parseActivity(await c.req.json().catch(() => ({})));
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = await parseActivity(body);
     if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+
+    // Materiais vinculados ao evento: valida tudo antes de criar a atividade.
+    const wantsLinks = Array.isArray(body.materials) && body.materials.length > 0;
+    if (wantsLinks && parsed.values.recurrence !== "none") return c.json({ error: "Vincular materiais só vale para evento único (sem repetição)." }, 400);
+    const checked = await eventLinks.validate(body.materials);
+    if (!checked.ok) return c.json({ error: checked.error }, 409);
+
     const [created] = await db.insert(activities).values({ ...parsed.values, createdBy: user.name }).returning();
-    await log(user, "criou", "atividade", created.title, [
+    const changes: Change[] = [
       { field: "Tipo", from: "(vazio)", to: parsed.type.name },
       { field: "Data", from: "(vazio)", to: brDate(created.date) },
-    ]);
+    ];
+    if (checked.links.length) {
+      const applied = await eventLinks.apply(checked.links, created, user.name);
+      if (!applied.ok) {
+        await db.delete(activities).where(eq(activities.id, created.id));
+        return c.json({ error: applied.error }, applied.status);
+      }
+      changes.push({ field: "Materiais", from: "(vazio)", to: applied.summary.join(", ") });
+    }
+    await log(user, "criou", "atividade", created.title, changes);
     return c.json(created, 201);
   });
 
@@ -175,7 +249,7 @@ export function calendarRoutes(app: Hono<Env>) {
       const value = !!body.done.value;
       const doneDates = value ? [...new Set([...before.doneDates, date])] : before.doneDates.filter((d) => d !== date);
       const [updated] = await db.update(activities).set({ doneDates }).where(eq(activities.id, id)).returning();
-      const label = before.recurrence === "yearly" ? `Concluída em ${brDate(date)}` : "Concluída";
+      const label = before.recurrence !== "none" ? `Concluída em ${brDate(date)}` : "Concluída";
       await log(user, "editou", "atividade", before.title, [{ field: label, from: value ? "(vazio)" : "Sim", to: value ? "Sim" : "(vazio)" }]);
       return c.json(updated);
     }
@@ -190,13 +264,21 @@ export function calendarRoutes(app: Hono<Env>) {
     diff("Tipo", oldType?.name ?? "", parsed.type.name);
     diff("Data", brDate(before.date), brDate(v.date));
     diff("Data final", brDate(before.endDate), brDate(v.endDate));
-    diff("Repetição", before.recurrence === "yearly" ? "Todo ano" : "", v.recurrence === "yearly" ? "Todo ano" : "");
+    diff("Repetição", RECURRENCE_LABEL[before.recurrence] ?? "", RECURRENCE_LABEL[v.recurrence] ?? "");
+    diff("Repetir até", brDate(before.repeatUntil), brDate(v.repeatUntil));
     diff("Lojas", before.stores.join(", "), v.stores.join(", "));
     diff("Responsáveis", before.responsibles.join(", "), v.responsibles.join(", "));
     diff("Observações", before.notes, v.notes);
     if (!changes.length) return c.json(before);
 
     const [updated] = await db.update(activities).set({ ...v, updatedAt: new Date() }).where(eq(activities.id, id)).returning();
+    // Reservas de materiais ainda abertas acompanham o novo nome e as novas datas do evento.
+    if (v.recurrence === "none") {
+      await db
+        .update(materialReservations)
+        .set({ eventTitle: v.title, startDate: v.date, endDate: v.endDate ?? v.date })
+        .where(and(eq(materialReservations.activityId, id), eq(materialReservations.status, "reservado")));
+    }
     await log(user, "editou", "atividade", updated.title, changes);
     return c.json(updated);
   });
@@ -205,8 +287,14 @@ export function calendarRoutes(app: Hono<Env>) {
     const id = Number(c.req.param("id"));
     const [before] = await db.select().from(activities).where(eq(activities.id, id));
     if (!before) return c.json({ error: "Atividade não encontrada." }, 404);
+    const user = currentUser(c);
+    // Antes de excluir (a exclusão desvincula as reservas): materiais de MKT reservados voltam ao estoque.
+    const released = await eventLinks.release(id, user.name);
+    if (!released.ok) return c.json({ error: `Não foi possível devolver os materiais ao estoque. ${released.error}` }, 409);
     await db.delete(activities).where(eq(activities.id, id));
-    await log(currentUser(c), "excluiu", "atividade", before.title, [{ field: "Data", from: brDate(before.date), to: "(vazio)" }]);
+    const changes: Change[] = [{ field: "Data", from: brDate(before.date), to: "(vazio)" }];
+    if (released.summary.length) changes.push({ field: "Materiais devolvidos ao estoque", from: released.summary.join(", "), to: "(vazio)" });
+    await log(user, "excluiu", "atividade", before.title, changes);
     return c.json({ ok: true });
   });
 
@@ -239,6 +327,66 @@ export function calendarRoutes(app: Hono<Env>) {
     }
     if (!rows.length) return c.json({ error: "Nenhuma linha válida. Use o formato: Cidade;UF;DD/MM", invalid }, 400);
     return c.json({ ...(await importBirthdays(currentUser(c), rows)), invalid });
+  });
+
+  /**
+   * Importação genérica em lote: cria várias atividades de um tipo a partir de uma lista colada.
+   * Aplica as mesmas regras de criação de atividade (tipo existente, lojas válidas, data válida) em uma só
+   * requisição, ignora duplicatas (mesmo tipo, título e data) e registra uma única linha no histórico.
+   */
+  app.post("/calendar/activities/import", async (c) => {
+    const user = currentUser(c);
+    const body = await c.req.json().catch(() => ({}));
+    const [type] = await db.select().from(activityTypes).where(eq(activityTypes.id, Number(body.typeId)));
+    if (!type) return c.json({ error: "Escolha o tipo de atividade." }, 400);
+    const text = typeof body.text === "string" ? body.text.slice(0, 200_000) : "";
+    const repeat = body.repeatYearly === true;
+    const stores = list(body.stores, 20, STORES);
+    const responsibles = list(body.responsibles, 20);
+    const thisYear = Number(new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }).slice(0, 4));
+    const birthday = type.name.toLowerCase() === BIRTHDAY_TYPE.toLowerCase();
+
+    const existing = await db.select({ title: activities.title, date: activities.date, recurrence: activities.recurrence }).from(activities).where(eq(activities.typeId, type.id));
+    const fullKeys = new Set(existing.map((e) => `${e.title.toLowerCase()}|${e.date}`));
+    const yearlyKeys = new Set(existing.filter((e) => e.recurrence === "yearly").map((e) => `${e.title.toLowerCase()}|${e.date.slice(5)}`));
+
+    const toInsert: (typeof activities.$inferInsert)[] = [];
+    const invalid: string[] = [];
+    let skipped = 0;
+    let total = 0;
+    for (const raw of text.split(/\r?\n/)) {
+      if (!raw.trim()) continue;
+      total++;
+      const row = parseImportLine(raw, birthday);
+      if (!row || "invalid" in row) {
+        invalid.push(row && "invalid" in row ? row.invalid : raw.trim().slice(0, 60));
+        continue;
+      }
+      const mm = String(row.month).padStart(2, "0");
+      const dd = String(row.day).padStart(2, "0");
+      // Sem ano e repetindo: ano-base 2000 (bissexto), como nos aniversários. Sem ano e sem repetir: ano atual.
+      const date = `${row.year ?? (repeat ? 2000 : thisYear)}-${mm}-${dd}`;
+      if (!isoDate(date)) {
+        invalid.push(raw.trim().slice(0, 60));
+        continue;
+      }
+      const recurrence = repeat ? "yearly" : "none";
+      const key = `${row.title.toLowerCase()}|${date}`;
+      const mdKey = `${row.title.toLowerCase()}|${date.slice(5)}`;
+      const dup = recurrence === "yearly" ? yearlyKeys.has(mdKey) || fullKeys.has(key) : fullKeys.has(key) || yearlyKeys.has(mdKey);
+      if (dup) {
+        skipped++;
+        continue;
+      }
+      fullKeys.add(key);
+      if (recurrence === "yearly") yearlyKeys.add(mdKey);
+      toInsert.push({ title: row.title, typeId: type.id, date, recurrence, stores, responsibles, createdBy: user.name });
+    }
+    if (total === 0) return c.json({ error: "Cole a lista de atividades para importar." }, 400);
+    if (!toInsert.length && skipped === 0) return c.json({ error: "Nenhuma linha válida. Use o formato: Título da atividade;DD/MM", invalid }, 400);
+    for (let i = 0; i < toInsert.length; i += 200) await db.insert(activities).values(toInsert.slice(i, i + 200));
+    if (toInsert.length) await log(user, "importou", "atividade", `${toInsert.length} atividades (${type.name})`);
+    return c.json({ added: toInsert.length, skipped, invalid });
   });
 
   /* ----- Histórico ----- */
