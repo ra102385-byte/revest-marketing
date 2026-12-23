@@ -215,16 +215,27 @@ export type AuditEntry = {
 };
 
 export type SearchResults = {
-  materials: { id: number; name: string; section: SectionKey; category: string; location: string; quantity: number }[];
-  vehicles: { id: number; plate: string; model: string; unit: string; driver: string }[];
+  materials: { id: number; name: string; section: SectionKey; category: string; location: string; quantity: number; coverPhotoId?: number | null }[];
+  vehicles: { id: number; plate: string; model: string; unit: string; driver: string; coverPhoto?: { kind: "base" | "inspection"; id: number } | null }[];
+  activities?: Activity[];
 };
-export type PendingReservation = { reservationId: number; materialId: number; materialName: string; quantity: number; eventTitle: string; startDate: string; endDate: string; daysLate?: number };
+export type PendingReservation = {
+  reservationId: number;
+  materialId: number;
+  materialName: string;
+  quantity: number;
+  eventTitle: string;
+  startDate: string;
+  endDate: string;
+  daysLate?: number;
+  coverPhotoId?: number | null;
+};
 export type PendingData = {
   returns: PendingReservation[];
   upcoming: PendingReservation[];
-  lowStock: { id: number; name: string; section: SectionKey; quantity: number; limit: number | null }[];
-  materialInspections: { id: number; name: string; section: SectionKey; days: number | null }[];
-  vehicleInspections: { id: number; plate: string; model: string; days: number | null }[];
+  lowStock: { id: number; name: string; section: SectionKey; quantity: number; limit: number | null; coverPhotoId?: number | null }[];
+  materialInspections: { id: number; name: string; section: SectionKey; days: number | null; coverPhotoId?: number | null }[];
+  vehicleInspections: { id: number; plate: string; model: string; days: number | null; coverPhotoId?: number | null; coverPhotoKind?: "base" | "inspection" }[];
 };
 
 export type VehicleInput = Pick<Vehicle, "plate" | "model" | "unit" | "driver" | "notes">;

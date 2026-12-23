@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.ts";
 import { activities, activityTypes, auditLog, materialReservations, materials } from "../../db/schema.ts";
 import { currentUser, str, type Env, type SessionUser } from "./auth.ts";
@@ -57,6 +57,42 @@ function yearlyInRange(date: string, from: string, to: string) {
     if (occ >= from && occ <= to) return true;
   }
   return false;
+}
+
+/**
+ * Filtro SQL pela janela de datas [from, to] (ISO YYYY-MM-DD), evitando carregar toda a tabela `activities`.
+ * - Única (none): começa até `to` e termina em/após `from`.
+ * - Recorrente não anual: começa até `to` e não tem fim ou termina em/após `from`.
+ * - Anual (yearly): MM-DD dentro do intervalo (quando a janela é menor que 1 ano).
+ */
+export function activitiesWindowWhere(from: string, to: string) {
+  const fromYear = Number(from.slice(0, 4));
+  const toYear = Number(to.slice(0, 4));
+  const fromMD = from.slice(5);
+  const toMD = to.slice(5);
+  const mdExpr = sql`substring(${activities.date} from 6 for 5)`;
+
+  const yearlyCond =
+    fromYear === toYear
+      ? and(eq(activities.recurrence, "yearly"), sql`${mdExpr} >= ${fromMD}`, sql`${mdExpr} <= ${toMD}`)
+      : toYear - fromYear === 1 && toMD < fromMD
+        ? and(eq(activities.recurrence, "yearly"), or(sql`${mdExpr} >= ${fromMD}`, sql`${mdExpr} <= ${toMD}`))
+        : eq(activities.recurrence, "yearly");
+
+  const noneCond = and(
+    eq(activities.recurrence, "none"),
+    lte(activities.date, to),
+    sql`coalesce(${activities.endDate}, ${activities.date}) >= ${from}`,
+  );
+
+  const recurringCond = and(
+    ne(activities.recurrence, "none"),
+    ne(activities.recurrence, "yearly"),
+    lte(activities.date, to),
+    or(isNull(activities.repeatUntil), gte(activities.repeatUntil, from)),
+  );
+
+  return or(noneCond, recurringCond, yearlyCond)!;
 }
 
 const toId = (v: string) => {
@@ -174,15 +210,9 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     const from = isoDate(c.req.query("from"));
     const to = isoDate(c.req.query("to"));
     if (!from || !to) return c.json({ error: "Informe o período (from e to)." }, 400);
-    const all = await db.select().from(activities);
-    return c.json(
-      all.filter((a) => {
-        if (a.recurrence === "yearly") return yearlyInRange(a.date, from, to);
-        if (a.recurrence === "none") return a.date <= to && (a.endDate ?? a.date) >= from;
-        // Repetição (dia, semana, mês…): vale do primeiro dia até "repetir até" (ou sem fim). O app calcula cada ocorrência.
-        return a.date <= to && (!a.repeatUntil || a.repeatUntil >= from);
-      }),
-    );
+    const rows = await db.select().from(activities).where(activitiesWindowWhere(from, to));
+    // Mantém yearlyInRange como garantia para 29/02 em anos não bissextos.
+    return c.json(rows.filter((a) => (a.recurrence === "yearly" ? yearlyInRange(a.date, from, to) : true)));
   });
 
   const parseActivity = async (body: any) => {

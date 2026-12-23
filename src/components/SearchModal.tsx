@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Car, ExternalLink, Kanban, Package, Search, X } from "lucide-react";
-import { api, type Activity, type MaterialSummary, type VehicleSummary } from "../api";
-import { brDate, todayYmd } from "../calendar-lib";
-import { materialPhotoUrl, navigate, photoUrl, SECTIONS, vehiclePhotoUrl } from "../lib";
+import { api, type Activity, type SearchResults } from "../api";
+import { brDate } from "../calendar-lib";
+import { materialPhotoUrl, navigate, photoUrl, sectionByKey, vehiclePhotoUrl } from "../lib";
 import {
   getEligibleTrelloItems,
   TRELLO_CONFIG_EVENT,
@@ -11,11 +11,10 @@ import {
 } from "../trelloCalendar";
 
 const OPEN_ACTIVITY = "calendar:open-activity";
+const SEARCH_DEBOUNCE_MS = 250;
 
-type SectionMaterialRow = MaterialSummary & {
-  sectionSlug: string;
-  sectionLabel: string;
-};
+type SearchMaterialRow = SearchResults["materials"][number];
+type SearchVehicleRow = SearchResults["vehicles"][number];
 
 const plain = (s: string) =>
   s
@@ -23,11 +22,11 @@ const plain = (s: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
-function vehicleThumbUrl(v: VehicleSummary): string | null {
+function vehicleThumbUrl(v: SearchVehicleRow): string | null {
   if (!v.coverPhoto) return null;
   return v.coverPhoto.kind === "base"
-    ? vehiclePhotoUrl(v.coverPhoto.id, 160, 120)
-    : photoUrl(v.coverPhoto.id, 160, 120);
+    ? vehiclePhotoUrl(v.coverPhoto.id, 96, 96)
+    : photoUrl(v.coverPhoto.id, 96, 96);
 }
 
 function Thumb({
@@ -89,13 +88,14 @@ function Thumb({
 export function SearchModal({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [materials, setMaterials] = useState<SectionMaterialRow[]>([]);
-  const [vehicles, setVehicles] = useState<VehicleSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [materials, setMaterials] = useState<SearchMaterialRow[]>([]);
+  const [vehicles, setVehicles] = useState<SearchVehicleRow[]>([]);
+  const [loading, setLoading] = useState(false);
   const [trelloTick, setTrelloTick] = useState(0);
   const [anchor, setAnchor] = useState<{ top: number; right: number }>({ top: 56, right: 16 });
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const reqIdRef = useRef(0);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -151,50 +151,42 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const today = todayYmd();
-    const year = Number(today.slice(0, 4));
-    const from = `${year - 1}-01-01`;
-    const to = `${year + 1}-12-31`;
+    const trimmed = query.trim();
+    const myReq = ++reqIdRef.current;
 
-    const loadAllSections = async (): Promise<SectionMaterialRow[]> => {
-      const results = await Promise.allSettled(
-        SECTIONS.map(async (sec) => {
-          const list = await api.listMaterials(sec.key);
-          const rows = Array.isArray(list) ? list : [];
-          return rows.map((m) => ({
-            ...m,
-            sectionSlug: sec.slug,
-            sectionLabel: sec.label,
-          }));
-        }),
-      );
-      const merged: SectionMaterialRow[] = [];
-      for (const r of results) {
-        if (r.status === "fulfilled") merged.push(...r.value);
-      }
-      return merged;
-    };
+    if (trimmed.length < 2) {
+      setActivities([]);
+      setMaterials([]);
+      setVehicles([]);
+      setLoading(false);
+      return;
+    }
 
-    Promise.allSettled([
-      api.listActivities(from, to),
-      loadAllSections(),
-      api.listVehicles(),
-    ])
-      .then(([actRes, matRes, vehRes]) => {
-        if (!active) return;
-        setActivities(actRes.status === "fulfilled" && Array.isArray(actRes.value) ? actRes.value : []);
-        setMaterials(matRes.status === "fulfilled" ? matRes.value : []);
-        setVehicles(vehRes.status === "fulfilled" && Array.isArray(vehRes.value) ? vehRes.value : []);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      api
+        .search(trimmed)
+        .then((res) => {
+          if (reqIdRef.current !== myReq) return;
+          setMaterials(Array.isArray(res.materials) ? res.materials : []);
+          setVehicles(Array.isArray(res.vehicles) ? res.vehicles : []);
+          setActivities(Array.isArray(res.activities) ? res.activities : []);
+        })
+        .catch(() => {
+          if (reqIdRef.current !== myReq) return;
+          setMaterials([]);
+          setVehicles([]);
+          setActivities([]);
+        })
+        .finally(() => {
+          if (reqIdRef.current === myReq) setLoading(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
-      active = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [query]);
 
   const trelloItems = useMemo<TrelloSyncedItem[]>(
     () => getEligibleTrelloItems(),
@@ -211,44 +203,23 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
   };
 
   const materialGroups = useMemo(() => {
-    if (!words.length) return [] as Array<{ slug: string; label: string; items: SectionMaterialRow[] }>;
-    const filtered = materials.filter((m) =>
-      matches(`${m.name} ${m.location ?? ""} ${m.notes ?? ""} ${m.category} ${m.sectionLabel}`),
-    );
-    const map = new Map<string, { slug: string; label: string; items: SectionMaterialRow[] }>();
-    for (const m of filtered) {
-      const existing = map.get(m.sectionSlug);
+    if (!words.length) return [] as Array<{ slug: string; label: string; items: SearchMaterialRow[] }>;
+    const map = new Map<string, { slug: string; label: string; items: SearchMaterialRow[] }>();
+    for (const m of materials) {
+      const sec = sectionByKey(m.section);
+      const existing = map.get(sec.slug);
       if (existing) {
         if (existing.items.length < 8) existing.items.push(m);
       } else {
-        map.set(m.sectionSlug, { slug: m.sectionSlug, label: m.sectionLabel, items: [m] });
+        map.set(sec.slug, { slug: sec.slug, label: sec.label, items: [m] });
       }
     }
     return [...map.values()].sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [materials, words]);
+  }, [materials, words.length]);
 
-  const vehicleResults = useMemo(
-    () =>
-      words.length
-        ? vehicles
-            .filter((v) => matches(`${v.model} ${v.plate} ${v.unit} ${v.driver} ${v.notes}`))
-            .slice(0, 8)
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [vehicles, words],
-  );
+  const vehicleResults = useMemo(() => (words.length ? vehicles.slice(0, 8) : []), [vehicles, words.length]);
 
-  const localResults = useMemo(
-    () =>
-      words.length
-        ? activities
-            .filter((a) => matches(`${a.title} ${a.notes ?? ""} ${a.stores.join(" ")} ${a.responsibles.join(" ")}`))
-            .slice(0, 8)
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activities, words],
-  );
+  const localResults = useMemo(() => (words.length ? activities.slice(0, 8) : []), [activities, words.length]);
 
   const trelloResults = useMemo(
     () =>
@@ -419,8 +390,7 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
                 </div>
                 <div style={{ display: "grid", gap: 2 }}>
                   {group.items.map((m) => {
-                    const photoId = m.coverPhotoIds?.[0];
-                    const thumbSrc = photoId ? materialPhotoUrl(photoId, 160, 120) : null;
+                    const thumbSrc = m.coverPhotoId ? materialPhotoUrl(m.coverPhotoId, 96, 96) : null;
                     return (
                       <button
                         key={`${group.slug}-${m.id}`}

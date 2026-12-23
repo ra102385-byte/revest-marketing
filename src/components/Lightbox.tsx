@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, ImageUp, Trash2, X } from "lucide-react";
 import type { Photo } from "../api";
 import { angleLabel, photoOriginalUrl, photoUrl } from "../lib";
@@ -30,17 +30,25 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
 }) {
   const [i, setI] = useState(startIndex);
   const photo = photos[i];
-  const go = (d: number) => setI((x) => (x + d + photos.length) % photos.length);
+  const go = (d: number) => {
+    if (photos.length <= 1) return;
+    setI((x) => (x + d + photos.length) % photos.length);
+  };
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const lenRef = useRef(photos.length);
+  lenRef.current = photos.length;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowRight") go(1);
-      if (e.key === "ArrowLeft") go(-1);
+      if (e.key === "Escape") onCloseRef.current();
+      if (e.key === "ArrowRight" && lenRef.current > 1) setI((x) => (x + 1) % lenRef.current);
+      if (e.key === "ArrowLeft" && lenRef.current > 1) setI((x) => (x - 1 + lenRef.current) % lenRef.current);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
   useBodyScrollLock();
 
   if (!photo) return null;

@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../db/index.ts";
 import { activities, activityTypes, inspections, materialInspections, materialReservations, materials, notificationSettings, users, vehicles } from "../../db/schema.ts";
+import { activitiesWindowWhere } from "./calendar.ts";
 import type { EmailConfig } from "./mailer.ts";
 
 export type Settings = typeof notificationSettings.$inferSelect;
@@ -129,7 +130,10 @@ export async function buildDigest(s: Settings): Promise<Digest> {
   const d: Digest = { rangeLabel: `${brDay(today)} a ${brDay(end)}`, events: [], lowStock: [], returns: [], inspections: [], hasContent: false };
 
   if (sec.includeEvents) {
-    const [acts, types] = await Promise.all([db.select().from(activities), db.select().from(activityTypes)]);
+    const [acts, types] = await Promise.all([
+      db.select().from(activities).where(activitiesWindowWhere(today, end)),
+      db.select().from(activityTypes),
+    ]);
     const typeName = new Map(types.map((t) => [t.id, t.name]));
     const week = Array.from({ length: 7 }, (_, i) => shift(today, i));
     const items: { a: typeof activities.$inferSelect; first: string }[] = [];

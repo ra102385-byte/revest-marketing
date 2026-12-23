@@ -15,6 +15,15 @@ export default defineConfig({
         target: "http://localhost:8889",
         changeOrigin: true,
       },
+      "/.netlify/images": {
+        target: "http://localhost:8889",
+        changeOrigin: true,
+        rewrite: (path) => {
+          const parsed = new URL(path, "http://localhost");
+          const targetUrl = parsed.searchParams.get("url");
+          return targetUrl || path;
+        },
+      },
     },
   },
 });

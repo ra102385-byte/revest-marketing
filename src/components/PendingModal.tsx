@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, CalendarClock, Car, CheckCircle2, ClipboardCheck, Package, PackageMinus, Undo2 } from "lucide-react";
 import { api, type PendingData } from "../api";
 import { brDate } from "../calendar-lib";
-import { navigate, sectionByKey } from "../lib";
+import { materialPhotoUrl, navigate, photoUrl, sectionByKey, vehiclePhotoUrl } from "../lib";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
 import { ErrorState, Modal } from "./ui";
@@ -13,16 +13,13 @@ export const pendingCount = (p: PendingData | null) =>
 
 const LIMIT = 8;
 
-/**
- * Miniaturas: se o item já vier com `coverPhotoId` no payload de pendências, usa direto; senão, a foto de capa dos
- * materiais é buscada em api.stockItems() (mapa id → capa). Sem foto (ou se a imagem falhar), mostra só o ícone.
- */
-type WithCover = { coverPhotoId?: number | null };
-const materialPhotoSrc = (id: number) => `/api/material-photos/${id}`; // ajuste aqui se a sua rota de imagem for outra
-const vehiclePhotoSrc = (id: number) => `/api/vehicle-photos/${id}`;
+type WithCover = { coverPhotoId?: number | null; coverPhotoKind?: "base" | "inspection" };
 
 function Thumb({ src, icon }: { src: string | null; icon: ReactNode }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   return (
     <span className="pending-thumb" aria-hidden>
       {src && !failed ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} /> : icon}
@@ -41,20 +38,10 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [covers, setCovers] = useState<Map<number, number>>(new Map());
-  useEffect(() => {
-    api
-      .stockItems()
-      .then((list) => setCovers(new Map(list.filter((i) => i.coverPhotoId).map((i) => [i.id, i.coverPhotoId as number]))))
-      .catch(() => {}); // sem miniaturas, o painel segue funcionando só com ícones
-  }, []);
-  const matSrc = (materialId: number, item?: object) => {
-    const pid = (item as WithCover | undefined)?.coverPhotoId ?? covers.get(materialId);
-    return pid ? materialPhotoSrc(pid) : null;
-  };
-  const vehSrc = (item: object) => {
-    const pid = (item as WithCover).coverPhotoId;
-    return pid ? vehiclePhotoSrc(pid) : null;
+  const matSrc = (item?: WithCover) => (item?.coverPhotoId ? materialPhotoUrl(item.coverPhotoId, 96, 96) : null);
+  const vehSrc = (item?: WithCover) => {
+    if (!item?.coverPhotoId) return null;
+    return item.coverPhotoKind === "inspection" ? photoUrl(item.coverPhotoId, 96, 96) : vehiclePhotoUrl(item.coverPhotoId, 96, 96);
   };
   const matIcon = <Package size={20} aria-hidden />;
 
@@ -113,7 +100,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
             <ul>
               {cut("returns", data.returns).map((r) => (
                 <li key={r.reservationId} className="pending-row">
-                  <Thumb src={matSrc(r.materialId, r)} icon={matIcon} />
+                  <Thumb src={matSrc(r)} icon={matIcon} />
                   <div className="pending-text">
                     <b>
                       {r.quantity}× {r.materialName}
@@ -140,7 +127,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
             <ul>
               {cut("low", data.lowStock).map((m) => (
                 <li key={m.id} className="pending-row">
-                  <Thumb src={matSrc(m.id, m)} icon={matIcon} />
+                  <Thumb src={matSrc(m)} icon={matIcon} />
                   <div className="pending-text">
                     <b>{m.name}</b>
                     <small>
@@ -180,7 +167,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
               ))}
               {cut("minsp", data.materialInspections).map((m) => (
                 <li key={`m${m.id}`} className="pending-row">
-                  <Thumb src={matSrc(m.id, m)} icon={matIcon} />
+                  <Thumb src={matSrc(m)} icon={matIcon} />
                   <div className="pending-text">
                     <b>{m.name}</b>
                     <small>
@@ -206,7 +193,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
             <ul>
               {data.upcoming.map((r) => (
                 <li key={r.reservationId} className="pending-row">
-                  <Thumb src={matSrc(r.materialId, r)} icon={matIcon} />
+                  <Thumb src={matSrc(r)} icon={matIcon} />
                   <div className="pending-text">
                     <b>
                       {r.quantity}× {r.materialName}

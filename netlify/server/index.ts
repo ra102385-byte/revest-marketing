@@ -148,7 +148,15 @@ app.onError((err, c) => {
 app.get("/vehicles", async (c) => {
   const [allVehicles, allInspections, basePhotos, legacyPhotos] = await Promise.all([
     db.select().from(vehicles).orderBy(vehicles.plate),
-    db.select().from(inspections).orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
+    db
+      .select({
+        id: inspections.id,
+        vehicleId: inspections.vehicleId,
+        condition: inspections.condition,
+        inspectedAt: inspections.inspectedAt,
+      })
+      .from(inspections)
+      .orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
     // Fotos "base" do veículo: a primeira (por ordem de capa) é a capa do card.
     db.select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id }).from(vehiclePhotos).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id),
     // Veículos antigos, sem foto base: capa provisória = foto mais antiga de vistoria (não muda a cada vistoria nova).
@@ -330,26 +338,77 @@ app.post("/inspections/:id/photos", async (c) => {
   return c.json({ id: created.id, angle: created.angle, createdAt: created.createdAt }, 201);
 });
 
-/** Busca global (cabeçalho): materiais de todas as abas e plotagens, por nome, tipo, local, placa, modelo ou motorista. */
+/** Busca global (cabeçalho): materiais de todas as abas, plotagens e atividades do calendário. */
 app.get("/search", async (c) => {
   const q = str(c.req.query("q"), 60);
-  if (q.length < 2) return c.json({ materials: [], vehicles: [] });
+  if (q.length < 2) return c.json({ materials: [], vehicles: [], activities: [] });
   const like = `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
-  const [mats, vehs] = await Promise.all([
+  const [mats, vehs, acts] = await Promise.all([
     db
       .select({ id: materials.id, name: materials.name, section: materials.section, category: materials.category, location: materials.location, quantity: materials.quantity })
       .from(materials)
-      .where(or(ilike(materials.name, like), ilike(materials.category, like), ilike(materials.location, like)))
+      .where(or(ilike(materials.name, like), ilike(materials.category, like), ilike(materials.location, like), ilike(materials.notes, like)))
       .orderBy(materials.name)
-      .limit(8),
+      .limit(24),
     db
       .select({ id: vehicles.id, plate: vehicles.plate, model: vehicles.model, unit: vehicles.unit, driver: vehicles.driver })
       .from(vehicles)
-      .where(or(ilike(vehicles.plate, like), ilike(vehicles.model, like), ilike(vehicles.driver, like), ilike(vehicles.unit, like)))
+      .where(or(ilike(vehicles.plate, like), ilike(vehicles.model, like), ilike(vehicles.driver, like), ilike(vehicles.unit, like), ilike(vehicles.notes, like)))
       .orderBy(vehicles.plate)
-      .limit(6),
+      .limit(8),
+    db
+      .select()
+      .from(activities)
+      .where(or(ilike(activities.title, like), ilike(activities.notes, like), sql`array_to_string(${activities.stores}, ' ') ilike ${like}`, sql`array_to_string(${activities.responsibles}, ' ') ilike ${like}`))
+      .orderBy(desc(activities.date), activities.title)
+      .limit(8),
   ]);
-  return c.json({ materials: mats, vehicles: vehs });
+
+  const matIds = mats.map((m) => m.id);
+  const vehIds = vehs.map((v) => v.id);
+  const [matCovers, vehBaseCovers, vehLegacyCovers] = await Promise.all([
+    matIds.length
+      ? db
+          .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
+          .from(materialPhotos)
+          .where(inArray(materialPhotos.materialId, matIds))
+          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id })
+          .from(vehiclePhotos)
+          .where(inArray(vehiclePhotos.vehicleId, vehIds))
+          .orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
+          .from(photos)
+          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+          .where(inArray(inspections.vehicleId, vehIds))
+          .groupBy(inspections.vehicleId)
+      : Promise.resolve([]),
+  ]);
+
+  const matCoverBy = new Map<number, number>();
+  for (const p of matCovers) if (!matCoverBy.has(p.materialId)) matCoverBy.set(p.materialId, p.id);
+  const vehBaseBy = new Map<number, number>();
+  for (const p of vehBaseCovers) if (!vehBaseBy.has(p.vehicleId)) vehBaseBy.set(p.vehicleId, p.id);
+  const vehLegacyBy = new Map(vehLegacyCovers.map((p) => [p.vehicleId, p.id]));
+
+  return c.json({
+    materials: mats.map((m) => ({ ...m, coverPhotoId: matCoverBy.get(m.id) ?? null })),
+    vehicles: vehs.map((v) => {
+      const baseId = vehBaseBy.get(v.id);
+      const legacyId = vehLegacyBy.get(v.id);
+      return {
+        ...v,
+        coverPhoto: baseId ? { kind: "base" as const, id: baseId } : legacyId ? { kind: "inspection" as const, id: legacyId } : null,
+      };
+    }),
+    activities: acts,
+  });
 });
 
 /**
@@ -401,6 +460,43 @@ app.get("/pending", async (c) => {
   const lateInsp = (rows: { id: number; last: Date | string | null }[]) =>
     rows.filter((r) => r.last === null || Date.now() - new Date(r.last).getTime() > OVERDUE_MS);
 
+  const lateMatInsp = lateInsp(matInsp as any) as { id: number; name: string; section: string; last: Date | string | null }[];
+  const lateVehInsp = lateInsp(vehInsp as any) as { id: number; plate: string; model: string; last: Date | string | null }[];
+
+  // Busca capas apenas dos itens retornados nas pendências (em paralelo).
+  const matIds = [...new Set([...returns.map((x) => x.r.materialId), ...upcoming.map((x) => x.r.materialId), ...low.map((x) => x.id), ...lateMatInsp.map((x) => x.id)])];
+  const vehIds = lateVehInsp.map((v) => v.id);
+  const [matCovers, vehBaseCovers, vehLegacyCovers] = await Promise.all([
+    matIds.length
+      ? db
+          .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
+          .from(materialPhotos)
+          .where(inArray(materialPhotos.materialId, matIds))
+          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id })
+          .from(vehiclePhotos)
+          .where(inArray(vehiclePhotos.vehicleId, vehIds))
+          .orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
+          .from(photos)
+          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+          .where(inArray(inspections.vehicleId, vehIds))
+          .groupBy(inspections.vehicleId)
+      : Promise.resolve([]),
+  ]);
+
+  const matCoverBy = new Map<number, number>();
+  for (const p of matCovers) if (!matCoverBy.has(p.materialId)) matCoverBy.set(p.materialId, p.id);
+  const vehBaseBy = new Map<number, number>();
+  for (const p of vehBaseCovers) if (!vehBaseBy.has(p.vehicleId)) vehBaseBy.set(p.vehicleId, p.id);
+  const vehLegacyBy = new Map(vehLegacyCovers.map((p) => [p.vehicleId, p.id]));
+
   return c.json({
     returns: returns.map(({ r, name }) => ({
       reservationId: r.id,
@@ -411,14 +507,35 @@ app.get("/pending", async (c) => {
       startDate: r.startDate,
       endDate: r.endDate,
       daysLate: Math.max(1, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r.endDate}T00:00:00Z`)) / 86_400_000)),
+      coverPhotoId: matCoverBy.get(r.materialId) ?? null,
     })),
-    upcoming: upcoming.map(({ r, name }) => ({ reservationId: r.id, materialId: r.materialId, materialName: name, quantity: r.quantity, eventTitle: r.eventTitle, startDate: r.startDate, endDate: r.endDate })),
-    lowStock: low,
-    materialInspections: lateInsp(matInsp as any)
-      .map((m: any) => ({ id: m.id, name: m.name, section: m.section, days: daysAgo(m.last) }))
+    upcoming: upcoming.map(({ r, name }) => ({
+      reservationId: r.id,
+      materialId: r.materialId,
+      materialName: name,
+      quantity: r.quantity,
+      eventTitle: r.eventTitle,
+      startDate: r.startDate,
+      endDate: r.endDate,
+      coverPhotoId: matCoverBy.get(r.materialId) ?? null,
+    })),
+    lowStock: low.map((m) => ({ ...m, coverPhotoId: matCoverBy.get(m.id) ?? null })),
+    materialInspections: lateMatInsp
+      .map((m) => ({ id: m.id, name: m.name, section: m.section, days: daysAgo(m.last), coverPhotoId: matCoverBy.get(m.id) ?? null }))
       .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
-    vehicleInspections: lateInsp(vehInsp as any)
-      .map((v: any) => ({ id: v.id, plate: v.plate, model: v.model, days: daysAgo(v.last) }))
+    vehicleInspections: lateVehInsp
+      .map((v) => {
+        const baseId = vehBaseBy.get(v.id);
+        const legacyId = vehLegacyBy.get(v.id);
+        return {
+          id: v.id,
+          plate: v.plate,
+          model: v.model,
+          days: daysAgo(v.last),
+          coverPhotoId: baseId ?? legacyId ?? null,
+          coverPhotoKind: baseId ? ("base" as const) : legacyId ? ("inspection" as const) : undefined,
+        };
+      })
       .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
   });
 });
@@ -855,14 +972,44 @@ app.get("/materials", async (c) => {
   const all = await db.select().from(materials).where(eq(materials.section, section)).orderBy(materials.name);
   const ids = all.map((m) => m.id);
   const cfg = SECTIONS[section];
-  // Fotos, vistorias e reservas dependem só dos ids: buscam juntas em vez de uma depois da outra.
-  const [allPhotos, inspectionRows, activeReservations] = await Promise.all([
-    ids.length ? db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.sortOrder, materialPhotos.id) : Promise.resolve([]),
+  // Fotos, vistorias, contagem de fotos das vistorias e reservas buscam juntas em paralelo.
+  const [allPhotos, inspectionRows, inspectionPhotoCounts, activeReservations] = await Promise.all([
+    ids.length
+      ? db
+          .select({ id: materialPhotos.id, materialId: materialPhotos.materialId })
+          .from(materialPhotos)
+          .where(inArray(materialPhotos.materialId, ids))
+          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
+      : Promise.resolve([]),
     cfg.inspections && ids.length
-      ? db.select().from(materialInspections).where(inArray(materialInspections.materialId, ids)).orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
+      ? db
+          .select({
+            id: materialInspections.id,
+            materialId: materialInspections.materialId,
+            condition: materialInspections.condition,
+            inspectedAt: materialInspections.inspectedAt,
+          })
+          .from(materialInspections)
+          .where(inArray(materialInspections.materialId, ids))
+          .orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
+      : Promise.resolve([]),
+    cfg.inspections && ids.length
+      ? db
+          .select({ inspectionId: materialInspectionPhotos.inspectionId, n: sql<number>`count(*)::int` })
+          .from(materialInspectionPhotos)
+          .innerJoin(materialInspections, eq(materialInspectionPhotos.inspectionId, materialInspections.id))
+          .where(inArray(materialInspections.materialId, ids))
+          .groupBy(materialInspectionPhotos.inspectionId)
       : Promise.resolve([]),
     cfg.reservations && ids.length
-      ? db.select().from(materialReservations).where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")))
+      ? db
+          .select({
+            materialId: materialReservations.materialId,
+            quantity: materialReservations.quantity,
+            endDate: materialReservations.endDate,
+          })
+          .from(materialReservations)
+          .where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")))
       : Promise.resolve([]),
   ]);
   const byMaterial = new Map<number, number[]>();
@@ -873,19 +1020,12 @@ app.get("/materials", async (c) => {
   }
 
   // Abas com vistoria: devolve a vistoria mais recente de cada item (o "estado atual").
-  const latestByMaterial = new Map<number, typeof materialInspections.$inferSelect>();
+  const latestByMaterial = new Map<number, (typeof inspectionRows)[number]>();
   const countByMaterial = new Map<number, number>();
-  const inspectionPhotoCount = new Map<number, number>();
-  if (inspectionRows.length) {
-    for (const r of inspectionRows) {
-      if (!latestByMaterial.has(r.materialId)) latestByMaterial.set(r.materialId, r);
-      countByMaterial.set(r.materialId, (countByMaterial.get(r.materialId) ?? 0) + 1);
-    }
-    const latestIds = [...latestByMaterial.values()].map((r) => r.id);
-    if (latestIds.length) {
-      const ph = await db.select({ inspectionId: materialInspectionPhotos.inspectionId }).from(materialInspectionPhotos).where(inArray(materialInspectionPhotos.inspectionId, latestIds));
-      for (const p of ph) inspectionPhotoCount.set(p.inspectionId, (inspectionPhotoCount.get(p.inspectionId) ?? 0) + 1);
-    }
+  const inspectionPhotoCount = new Map(inspectionPhotoCounts.map((p) => [p.inspectionId, p.n]));
+  for (const r of inspectionRows) {
+    if (!latestByMaterial.has(r.materialId)) latestByMaterial.set(r.materialId, r);
+    countByMaterial.set(r.materialId, (countByMaterial.get(r.materialId) ?? 0) + 1);
   }
 
   // Abas com reserva (Materiais de MKT): quanto está reservado e se há retorno atrasado.
@@ -1316,14 +1456,34 @@ app.get("/stock-items", async (c) => {
  * Disponível = material com saldo; Em evento = reserva aberta dentro do prazo; Desmontar / Retornar = reserva vencida.
  */
 app.get("/materials-board", async (c) => {
-  const items = await stockItems(["materiais"]);
-  const [meta, reservations] = await Promise.all([
-    db.select({ id: materials.id, category: materials.category }).from(materials).where(eq(materials.section, "materiais")),
-    db.select().from(materialReservations).where(eq(materialReservations.status, "reservado")).orderBy(materialReservations.endDate, materialReservations.id),
+  const [rows, covers, reservations] = await Promise.all([
+    db
+      .select({
+        id: materials.id,
+        name: materials.name,
+        quantity: materials.quantity,
+        location: materials.location,
+        category: materials.category,
+      })
+      .from(materials)
+      .where(eq(materials.section, "materiais"))
+      .orderBy(materials.name),
+    db
+      .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
+      .from(materialPhotos)
+      .innerJoin(materials, eq(materialPhotos.materialId, materials.id))
+      .where(eq(materials.section, "materiais"))
+      .orderBy(materialPhotos.sortOrder, materialPhotos.id),
+    db
+      .select()
+      .from(materialReservations)
+      .where(eq(materialReservations.status, "reservado"))
+      .orderBy(materialReservations.endDate, materialReservations.id),
   ]);
-  const catBy = new Map(meta.map((m) => [m.id, m.category]));
+  const coverBy = new Map<number, number>();
+  for (const p of covers) if (!coverBy.has(p.materialId)) coverBy.set(p.materialId, p.id);
   return c.json({
-    items: items.map(({ section: _s, ...i }) => ({ ...i, category: catBy.get(i.id) ?? "outro" })),
+    items: rows.map((r) => ({ ...r, coverPhotoId: coverBy.get(r.id) ?? null })),
     reservations: reservations.map(reservationOut),
   });
 });

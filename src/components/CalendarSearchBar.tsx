@@ -41,7 +41,7 @@ export function CalendarSearchBar({
   const terms = useMemo(() => plain(query).split(/\s+/).filter(Boolean), [query]);
 
   const matches = useMemo(() => {
-    if (!terms.length) return [];
+    if (!renderResultsInline || !terms.length) return [];
     return activities
       .filter((a) => {
         const typeName = typeById.get(a.typeId)?.name ?? "";
@@ -60,7 +60,7 @@ export function CalendarSearchBar({
       })
       .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "pt-BR"))
       .slice(0, 20);
-  }, [activities, terms, typeById]);
+  }, [renderResultsInline, activities, terms, typeById]);
 
   const resultsPanel =
     renderResultsInline && terms.length > 0 ? (
