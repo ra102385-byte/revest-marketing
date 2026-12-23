@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Grupo Revest — Marketing, estoque e calendário</title>
     <meta name="description" content="Plotagens da frota, materiais, brindes, ferramentas, estruturas, consumíveis, comunicação visual e calendário de marketing do Grupo Revest." />
+    <script>
+      // Aplica o tema do ÚLTIMO usuário logado neste navegador antes da primeira pintura (sem flash do tema errado).
+      // Chaves escopadas por usuário: revest:last-user e revest:prefs:<id> (ver src/preferences.tsx). Sem usuário = padrão.
+      (function () {
+        try {
+          var id = localStorage.getItem("revest:last-user");
+          var p = id && JSON.parse(localStorage.getItem("revest:prefs:" + id) || "null");
+          var ok = { gradient: 1, cream: 1, white: 1, dark: 1 };
+          document.documentElement.dataset.theme = p && ok[p.theme] ? p.theme : "gradient";
+        } catch (e) {
+          document.documentElement.dataset.theme = "gradient";
+        }
+      })();
+    </script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M6 20l4-8h12l4 8v4H6z' fill='%23ffd400'/></svg>" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

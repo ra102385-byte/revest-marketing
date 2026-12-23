@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import { api, type Movement } from "../api";
 import { useAuth } from "../auth";
+import { useAutoName } from "../preferences";
 import { Field, Modal } from "./ui";
 
 export function MovementModal({
@@ -22,7 +23,8 @@ export function MovementModal({
   const { user } = useAuth();
   const [type, setType] = useState<"entrada" | "saida">(initialType);
   const [quantity, setQuantity] = useState<number | "">(1);
-  const [person, setPerson] = useState(user.name);
+  const autoName = useAutoName(user.name);
+  const [person, setPerson] = useState(autoName);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");

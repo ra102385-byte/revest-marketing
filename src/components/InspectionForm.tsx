@@ -1,10 +1,11 @@
+import { useAuth } from "../auth";
+import { useAutoName } from "../preferences";
 import { useState, type FormEvent } from "react";
 import { api, type Inspection } from "../api";
 import { CONDITIONS, type Condition } from "../lib";
+import { todayYmd } from "../calendar-lib";
 import { Field, Modal } from "./ui";
 import { PhotoPicker, uploadAll, type PendingPhoto } from "./PhotoPicker";
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 export function InspectionForm({
   vehicleId,
@@ -18,8 +19,10 @@ export function InspectionForm({
   onSaved: (failedUploads: number) => void;
 }) {
   const [condition, setCondition] = useState<Condition | null>(null);
-  const [date, setDate] = useState(today());
-  const [inspector, setInspector] = useState(() => localStorage.getItem("inspector") ?? "");
+  const [date, setDate] = useState(() => todayYmd());
+  const { user } = useAuth();
+  // Sem localStorage compartilhado: o nome vem do usuário logado e só se a preferência "preenchimento automático" estiver ligada.
+  const [inspector, setInspector] = useState(useAutoName(user.name));
   const [notes, setNotes] = useState("");
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [progress, setProgress] = useState<Record<string, "uploading" | "done" | "error">>({});
@@ -34,7 +37,6 @@ export function InspectionForm({
     setSaving(true);
     setError("");
     try {
-      localStorage.setItem("inspector", inspector);
       const inspection: Inspection = await api.createInspection(vehicleId, {
         condition,
         inspector,
@@ -80,7 +82,7 @@ export function InspectionForm({
 
         <div className="form-row">
           <Field label="Data da vistoria">
-            <input type="date" className="input" value={date} max={today()} onChange={(e) => setDate(e.target.value)} disabled={saving} />
+            <input type="date" className="input" value={date} max={todayYmd()} onChange={(e) => setDate(e.target.value)} disabled={saving} />
           </Field>
           <Field label="Responsável pela vistoria">
             <input className="input" value={inspector} onChange={(e) => setInspector(e.target.value)} placeholder="Seu nome" disabled={saving} />

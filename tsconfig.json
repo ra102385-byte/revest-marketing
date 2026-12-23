@@ -10,7 +10,8 @@
     "noEmit": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src", "db", "netlify/server", "vite.config.ts", "drizzle.config.ts"]
+  "include": ["src", "db", "netlify/server", "netlify/functions", "vite.config.ts", "drizzle.config.ts"]
 }

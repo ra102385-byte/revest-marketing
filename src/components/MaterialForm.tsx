@@ -27,6 +27,9 @@ export function MaterialForm({
     location: material?.location ?? "",
     notes: material?.notes ?? "",
   });
+  // Baixo estoque configurável por item (Brindes e Consumíveis).
+  const [lowOn, setLowOn] = useState(material?.lowStockEnabled ?? false);
+  const [lowLimit, setLowLimit] = useState<number | "">(material?.lowStockLimit ?? "");
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [progress, setProgress] = useState<Record<string, "uploading" | "done" | "error">>({});
   const [saving, setSaving] = useState(false);
@@ -40,6 +43,11 @@ export function MaterialForm({
     setError("");
     try {
       const input: MaterialInput = { ...form, quantity: Number(form.quantity) || 0 };
+      if (section.lowStock) {
+        if (lowOn && lowLimit === "") throw new Error("Informe o limite do alerta de baixo estoque.");
+        input.lowStockEnabled = lowOn;
+        input.lowStockLimit = lowOn ? Number(lowLimit) : null;
+      }
       if (material && section.movements) delete (input as Partial<MaterialInput>).quantity; // saldo só muda por entrada/saída
       const saved = material ? await api.updateMaterial(material.id, input) : await api.createMaterial(input);
       const failed = photos.length ? await uploadAll(saved.id, photos, (id, f) => api.uploadMaterialPhoto(id, f), setProgress) : 0;
@@ -113,6 +121,29 @@ export function MaterialForm({
             <input className="input" value={form.location} onChange={set("location")} placeholder="Depósito, loja, com a equipe de eventos…" disabled={saving} />
           </Field>
         </div>
+        {section.lowStock && (
+          <div className="low-stock-box">
+            <label className="check">
+              <input type="checkbox" checked={lowOn} onChange={(e) => setLowOn(e.target.checked)} disabled={saving} />
+              Avisar quando o estoque deste item ficar baixo
+            </label>
+            {lowOn && (
+              <Field label="Limite de baixo estoque *" hint="O item entra no contador “Baixo estoque” quando o saldo for igual ou menor que este número.">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  className="input"
+                  value={lowLimit}
+                  onChange={(e) => setLowLimit(e.target.value === "" ? "" : Math.max(0, Math.floor(Number(e.target.value))))}
+                  placeholder="Ex.: 500"
+                  required
+                  disabled={saving}
+                />
+              </Field>
+            )}
+          </div>
+        )}
         <Field label="Observações">
           <textarea
             className="input"

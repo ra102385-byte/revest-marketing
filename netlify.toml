@@ -5,7 +5,6 @@
 [build.environment]
   NODE_VERSION = "24"
 
-# Netlify Dev: sobe o Vite como servidor de desenvolvimento (sem isso ele roda "npm run build" e encerra)
 [dev]
   framework = "#custom"
   command = "npx vite --port 5173"
@@ -13,7 +12,11 @@
   port = 8889
   autoLaunch = false
 
-# Rotas do app (SPA) — escopadas para não engolir /api/*
+[[redirects]]
+  from = "/plotagens"
+  to = "/index.html"
+  status = 200
+
 [[redirects]]
   from = "/veiculos/*"
   to = "/index.html"
@@ -85,6 +88,16 @@
   status = 200
 
 [[redirects]]
+  from = "/fornecedores"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
   from = "/retirada"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/*"
   to = "/index.html"
   status = 200

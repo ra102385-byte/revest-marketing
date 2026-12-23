@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "netlify dev --port 8889",
+    "vite": "vite --port 5173",
     "build": "vite build",
     "db:generate": "drizzle-kit generate"
   },
@@ -18,11 +19,14 @@
     "drizzle-orm": "^1.0.0-beta.22",
     "hono": "^4.13.23",
     "lucide-react": "^1.85.0",
+    "nodemailer": "^10.6.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@netlify/functions": "^7.1.0",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

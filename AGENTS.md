@@ -7,8 +7,8 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 - `index.html`, `src/`: React SPA built by Vite into `dist/`.
   - `src/App.tsx`: app shell and a minimal pathname router (`/` = fleet, `/veiculos/:id` = vehicle, one list route per inventory section such as `/materiais`, `/brindes`, `/comunicacao-visual`, `/consumiveis`, `/estruturas`, `/ferramentas` plus `/<slug>/:id` for the item, `/calendario` = calendar, `/retirada` = public QR withdrawal page). Navigation goes through `navigate()` in `src/lib.ts`.
   - `src/pages/FleetPage.tsx`: dashboard with stats, search, filters, vehicle cards.
-  - `src/pages/VehiclePage.tsx`: vehicle detail, current state, inspection timeline, lightbox.
-  - `src/pages/MaterialsPage.tsx` / `MaterialPage.tsx`: the separate "Materiais de MKT" tab (list with stats, search, category chips; detail with photo grid + lightbox). Reached through the tab bar in `App.tsx`.
+  - `src/components/VehicleDetailModal.tsx`: vehicle detail (photos, inspections, lightbox) as a modal over `FleetPage`.
+  - `src/pages/MaterialsPage.tsx` + `src/components/MaterialDetailModal.tsx`: inventory list and item detail (modal). Reached through the tab bar in `App.tsx`.
   - `src/components/`: `ui.tsx` (Plate, ConditionBadge, Modal, Field, EmptyState), `toast.tsx`, `VehicleForm.tsx`, `InspectionForm.tsx` (+ `AddPhotosModal`), `PhotoPicker.tsx` (multi-photo selection + sequential `uploadAll`), `Lightbox.tsx` (generic over the photo type; vehicle defaults, materials pass `srcFor`/`originalFor`/`labelFor`), `MaterialForm.tsx` (+ `AddMaterialPhotosModal`).
   - `src/api.ts`: typed fetch client for every API route. `src/lib.ts`: condition/angle labels, date helpers, Image CDN URL builder, client-side image compression.
 - `netlify/server/index.ts`: Hono app served by Netlify Server at `/api/*`. All backend logic lives here.
@@ -45,3 +45,75 @@ Fleet wrap ("plotagem") tracking app. UI text is Brazilian Portuguese; keep new 
 - Routes: `POST /api/materials/:id/inspections`, `DELETE /api/material-inspections/:id`, `POST /api/material-inspections/:id/photos`, `GET|DELETE /api/material-inspection-photos/:id` (GET is public for the Image CDN, see `auth.ts`). `GET /api/materials` returns `latestInspection` + `inspectionCount`; `GET /api/materials/:id` returns `inspections` with photos. Deleting a material also deletes inspection blobs.
 - UI: `MaterialPage` (current-state panel + history timeline, same CSS as `VehiclePage`), `MaterialInspectionForm.tsx` (`MaterialInspectionForm`, `AddInspectionPhotosModal`), `MaterialsPage` (status chips, overdue alert, "Vistoria mais antiga" sort). `OVERDUE_DAYS` (90) is shared with fleet.
 - Migration `20261207140000_add_material_inspections` was written by hand (offline); snapshot extends the previous one. If `drizzle-kit generate` proposes changes, compare with `db/schema.ts`.
+
+## Reservas de Materiais de MKT e materiais em eventos
+
+- Flag `reservations` em `SECTIONS` (só `materiais`; manter em sincronia entre `src/lib.ts` e `netlify/server/index.ts`). Tabela `material_reservations` (status `reservado|devolvido`, datas texto ISO, `activity_id` com `ON DELETE SET NULL` + `event_title` como histórico).
+- **Reserva por data (sem desconto de saldo).** Reservar (`POST /api/materials/:id/reservations`, exige `activityId`) ou vincular no calendário grava só a reserva; o `quantity` do item é o saldo físico e NÃO muda. A disponibilidade é por data: `availabilityFor` (index.ts) soma, dia a dia, as reservas abertas que se sobrepõem ao período pedido (datas inclusivas, sem folga antes/depois) e libera `quantity - pico`. `GET /api/materials/:id/availability?start&end` e `GET /api/stock-items?start&end` (campo `available`) alimentam o modal de reserva e o formulário do calendário. Retorno (`POST /api/reservations/:id/return`) só encerra a reserva (sem movimentação). Saída direta de Materiais de MKT não pode ultrapassar `available` de hoje em diante. A migração `low_stock_per_item_and_date_reservations` devolveu ao saldo as unidades das reservas abertas do modelo antigo (com entrada "Ajuste" nas movimentações).
+- Excluir um evento libera as reservas abertas dele (`releaseEventReservations`: reserva vira `devolvido`; as datas voltam a ficar livres, sem movimentação de estoque). Consumíveis/brindes já consumidos não voltam.
+- Reservar a partir do material permite escolher evento existente ou criar um novo: o "novo" usa `POST /api/calendar/activities` com `materials` (evento + reserva em uma operação só).
+- Criar atividade (`POST /api/calendar/activities`) aceita `materials: [{materialId, quantity}]` (só evento sem repetição). `validateEventLinks` checa tudo antes de criar; `applyEventLinks` dá baixa definitiva em Consumíveis/Brindes e reserva os de MKT; se algo falhar, estorna e remove a atividade. Editar o evento atualiza título/datas das reservas abertas.
+- Retirada por QR (`/api/public/stock-items`, `/api/public/stock-movements`): só Brindes e Consumíveis (`QR_SECTIONS` exclui seções com `reservations`); observação obrigatória também no servidor. `GET /api/stock-items` (logado) lista os itens vinculáveis a eventos. Ambos devolvem `coverPhotoId` para o `ItemPicker`.
+- Impressão do QR: `QrPrintSheet` + `@page qr` (A4, margem 0) em `styles.css`; a folha tem 296mm de altura fixa para nunca gerar 2ª página.
+
+## Página inicial e contadores clicáveis
+
+- `/` redireciona (replace) para `/calendario`; Plotagens agora vive em `/plotagens` (rota registrada em `netlify.toml`; `VehiclePage` volta para lá).
+- `Stat` (`src/components/ui.tsx`) é o contador do topo. Com `onClick` liga/desliga o filtro dos itens contados (só clicável quando há itens). Aplicado em `MaterialsPage` (atenção, sem estoque, sem vistoria/atrasadas, em eventos, precisam retornar) e `FleetPage` (atenção, sem vistoria/atrasadas). O filtro do contador substitui os chips ao ligar e é desligado ao clicar em um chip.
+- "Em eventos" (Materiais de MKT) = materiais com reserva `reservado`, mesmo antes da data de retorno; "Precisam retornar" é o subconjunto com `end_date < hoje`.
+
+## Calendário: Importar lista e Controle de Materiais
+
+- Botão "Importar lista" (antes "Aniversários de cidades") abre `ImportModal` (CalendarModals.tsx): tipo obrigatório (todos os tipos cadastrados), lista `Título;DD/MM[/AAAA]` (3 colunas: `Aniversário de {Cidade}` se o tipo for "Aniversários Cidades", senão `{Col1} - {Col2}`), "Repetir todo ano" (automático: marcado quando há data só DD/MM), lojas e responsáveis do lote. Servidor: `POST /api/calendar/activities/import` (uma requisição para o lote; ignora duplicatas por tipo+título+data; um registro no histórico). Sem ano e repetindo, o ano-base é 2000 (como nos aniversários).
+- Botão "Controle de Materiais" abre `MaterialsBoard.tsx` (quadro de Materiais de MKT). O status NÃO é um campo salvo: vem das reservas (`GET /api/materials-board`). Disponível = saldo > 0; Em evento = reserva aberta com `end_date >= hoje`; Desmontar / Retornar = reserva vencida. Reservar (botão ou arrastar para "Em evento") usa `ReservationModal` (evento existente ou novo); retornar (botão ou arrastar para "Disponível") usa `POST /api/reservations/:id/return`. Filtros: tipo (categoria do cadastro) e local (lojas do calendário + outros locais existentes).
+- "Nova atividade" → materiais vinculados: lista TODOS os itens (Brindes, Consumíveis, Materiais de MKT), sem filtro por loja. Itens sem saldo aparecem desabilitados ("sem saldo") e não podem ser selecionados (`ItemPicker` com `disableEmpty`).
+
+## Desempenho
+
+- Páginas carregadas sob demanda (`React.lazy` em `App.tsx`) e aquecidas em segundo plano após o login; a página de retirada por QR não baixa o calendário.
+- `api.ts` guarda por 60 s só `/api/calendar/stores`, `/api/calendar/types` e `/api/users`; qualquer gravação limpa o cache. Não adicione dados de estoque a `CACHEABLE` (mudam o tempo todo).
+- `uploadAll` envia até 3 fotos ao mesmo tempo. `GET /api/vehicles` e `GET /api/materials` buscam suas tabelas em paralelo (`Promise.all`).
+
+## Repetição de atividades e concluir
+
+- `recurrence`: none | daily | weekdays | weekly | biweekly | monthly | yearly (mantenha `RECURRENCES` em `netlify/server/calendar.ts` e `RECURRENCE_OPTIONS`/`occursOn` em `src/calendar-lib.ts` em sincronia). `repeat_until` (coluna nova, nullable) = última data da repetição; não vale para yearly. Todo mês em dia inexistente (ex.: 31) cai no último dia do mês. A listagem do servidor devolve a atividade repetida de `date` até `repeat_until`; o app calcula cada ocorrência com `occursOn`. Vincular materiais continua só para evento sem repetição.
+- Concluir é por ocorrência (`done_dates`). O círculo nos cards do dia (`DayModal`) e na visualização em lista chama `toggleDone` (otimista, desfaz se falhar); o checkbox "Concluída" do formulário continua.
+
+## Capa única, fotos base × vistorias, localização por foto
+
+- Cards de listagem (todas as abas e Plotagens) usam `CoverPhoto` (`ui.tsx`): UMA foto 16:9 + badge "+N fotos". Material: capa = 1ª de `material_photos` por (`sort_order`, `id`). Veículo: capa = 1ª de `vehicle_photos` (fotos base, novas); veículo antigo sem foto base usa provisoriamente a foto mais antiga de vistoria (`coverPhoto.kind = "inspection"`) até ganhar uma foto base.
+- Fotos de vistoria NUNCA viram capa sozinhas. "Definir como capa" (ícone no Lightbox) é explícito: foto de vistoria é COPIADA para as fotos do item/veículo e passa à frente (`POST /api/photos/:id/make-cover`, `/api/material-inspection-photos/:id/make-cover`); foto base reordena (`.../make-cover`).
+- Detalhe do veículo e do item de Comunicação visual: seção 1 "Fotos do item/veículo" (base) e seção 2 "Vistorias" (`InspectionList`, sem fotos na lista). As fotos de cada vistoria só abrem ao clicar no card (`InspectionGallery`). Legendas: veículo = ângulo fixo (`angleLabel`); Comunicação visual = `notaLocalizacao` (coluna `material_inspection_photos.location_note`, campo "Localização" no modal de vistoria; a API devolve `{ id, url, notaLocalizacao }`).
+- Tabela nova `vehicle_photos`; migração `20261210120000_add_vehicle_photos_and_photo_notes`.
+
+## Detalhe em modal (sem remontar a listagem)
+
+- Não existem mais páginas `VehiclePage`/`MaterialPage`. Clicar num card chama `useDetailRoute().open(id)` (`DetailModal.tsx`): guarda o id em estado local e faz `history.pushState` (sem evento `popstate`, então o `App` não re-renderiza). Fechar (X, fora, Esc) usa `history.back()` se o modal foi aberto nesta sessão, senão `replaceState` para a lista. Voltar/avançar do navegador abrem/fecham o modal (listener de `popstate` no hook).
+- Links diretos (`/veiculos/5`, `/comunicacao-visual/14`): `App.tsx` renderiza `FleetPage`/`MaterialsPage` (mesmo tipo e `key` da rota da lista, logo nunca remonta) com `initialId`.
+- O modal busca só `GET /api/vehicles/:id` ou `/api/materials/:id`; depois de cada mutação recarrega esse item e chama `onUpdated(resumo)` (`detailSummary.ts` converte detalhe→resumo espelhando as regras do servidor; mantenha em sincronia se `GET /vehicles` / `GET /materials` mudarem). `onDeleted(id)` remove da lista e fecha.
+- Modais filhos (formulários, galeria, lightbox) são renderizados ao lado da casca `DetailModal`, não dentro; `locked` impede que Esc/clique fora fechem o detalhe junto. A trava de rolagem do `body` é contada (`scrollLock.ts`).
+
+## Economia de créditos da Netlify (banco cobra por tempo ligado)
+
+- **Sessão sem consulta ao banco** (`netlify/server/auth.ts`): o cookie assinado leva `uid`, nome, usuário e `chk` (última conferência). O middleware só consulta `users` quando `chk` tem mais de 6 h (`RECHECK_MS`) ou o cookie é antigo (sem esses campos); nesse caso renova o cookie. Usuário removido/renomeado perde/atualiza o acesso em até 6 h. Defina `SESSION_SECRET` no ambiente: sem ele o segredo é lido do banco uma vez por instância.
+- `GET /api/auth/status` com sessão válida responde sem consultar o banco; `ensureDefaultAdmin` só consulta até ver que existe usuário (flag em memória).
+- **Cache das listagens no navegador** (`useCachedList` + `listStore` em `api.ts`): voltar para uma aba mostra a lista guardada e só refaz o GET se tiver mais de 90 s (se mais de 10 min, descarta). Qualquer gravação do app limpa o cache. Não aplicar a dados que mudam o tempo todo fora deste app sem rever o prazo.
+- Deploys custam créditos (15 cada no plano gratuito, 300/mês): teste com `npm run dev` e publique em lote.
+
+## Rodando localmente (Windows/qualquer SO)
+
+- `npm install` e depois `npm run dev` (Netlify Dev em :8889 + Vite em :5173). **Abra http://localhost:5173**, não :8889: no Netlify Dev o servidor (Hono) responde também a `/` com 404, então o app só carrega pelo Vite, que encaminha `/api` e `/.netlify` para :8889 (proxy em `vite.config.ts`, só no dev).
+- Os `import` relativos do servidor e do banco usam extensão `.ts` (o Netlify Dev carrega o TypeScript direto pelo Node, que não troca `.js` por `.ts`).
+- Login local: admin / 123456 (banco local começa vazio). O aviso "Failed to fetch AI Gateway token … Forbidden" é inofensivo.
+
+
+## Baixo estoque por item (Brindes e Consumíveis)
+- Flag `lowStock` em `SECTIONS` (manter em sincronia entre `src/lib.ts` e `netlify/server/index.ts`). Não há limite fixo por aba: cada item tem `materials.low_stock_enabled` + `low_stock_limit`, configurados no cadastro/edição (`MaterialForm`). O item conta como "Baixo estoque" (`isLowStockItem` em `src/lib.ts`) quando o alerta está ligado e `quantity <= limite`. Estruturas e Ferramentas mostram "Sem foto" (`photoCount === 0`) no terceiro contador.
+## Histórico por item, busca global e pendências
+- **Quem alterou e quando:** `netlify/server/audit.ts` é um middleware (registrado depois do `authMiddleware`) que, após uma gravação bem-sucedida em materiais/veículos (criar, editar com antes → depois, excluir, fotos, vistorias, observação de foto), grava em `audit_log` com `entity = "material" | "veiculo"` e `entity_id`. Nova rota de gravação que deva aparecer no histórico = nova regra em `RULES`. `GET /api/item-history?entity&id` alimenta `ItemHistory` (detalhe do material e da plotagem); o `HistoryModal` global também mostra essas entradas.
+- **Busca global:** `GET /api/search?q=` (materiais de todas as abas + plotagens) → `SearchModal` (botão "Buscar" no topo e atalho `/`).
+- **Pendências:** `GET /api/pending` (retornos atrasados, baixo estoque, vistorias > 30 dias ou nunca feitas, saídas dos próximos 7 dias) → `PendingModal` (botão no Calendário; confirma retorno direto).
+- **Reservar pelo Calendário:** ícone de caixa em cada atividade única do dia → `ReserveForActivityModal`; `AvailabilityCalendar` (mini calendário de dias livres/parciais/ocupados) também aparece em `ReservationModal`.
+- **Confirmações:** nunca usar `window.confirm`; usar `const ask = useConfirm()` (`components/confirm.tsx`).
+- **Erros:** `api.ts` traduz falhas de rede/5xx em mensagens úteis; listas usam `ErrorState` com "Tentar de novo" (`useCachedList` devolve `retry`).
+- **Acessibilidade:** `--muted` ≥ 4,5:1; foco de teclado visível global (fim do `styles.css`); link "Ir para o conteúdo".

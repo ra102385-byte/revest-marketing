@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownUp, ChevronDown, ImageOff, MapPin, Megaphone, Plus, Search } from "lucide-react";
+import { usePreferences } from "../preferences";
+import { useMemo, useState } from "react";
+import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, MapPin, Megaphone, Plus, Search } from "lucide-react";
 import { api, type MaterialSummary } from "../api";
-import { ConditionBadge, EmptyState } from "../components/ui";
+import { ConditionBadge, CoverPhoto, EmptyState, ErrorState, Stat } from "../components/ui";
 import { MaterialForm } from "../components/MaterialForm";
+import { MaterialDetailModal } from "../components/MaterialDetailModal";
+import { useCachedList } from "../components/useCachedList";
+import { useDetailRoute } from "../components/DetailModal";
 import { useToast } from "../components/toast";
-import { ALL_CATEGORIES, categoryLabel, collator, daysSince, MATERIAL_CONDITIONS, materialPhotoUrl, navigate, OVERDUE_DAYS, relativeDays, type MaterialCategory, type SectionConfig } from "../lib";
+import { ALL_CATEGORIES, categoryLabel, collator, daysSince, isLowStockItem, MATERIAL_CONDITIONS, materialPhotoUrl, OVERDUE_DAYS, relativeDays, type MaterialCategory, type SectionConfig } from "../lib";
 
 type Filter = "todos" | MaterialCategory;
 type SortKey = "category" | "name" | "condition" | "quantity" | "recent" | "inspection";
 /** Filtro por estado da vistoria (só nas abas com vistoria). */
+/** Filtro ligado ao clicar em um contador do topo (clicar de novo desliga). */
+type StatFilter = "attention" | "empty" | "pending" | "needReturn" | "inEvents" | "lowStock" | "noPhoto";
 type StatusFilter = "todos" | "otimo" | "bom" | "regular" | "danificado" | "sem_vistoria" | "atrasada";
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
@@ -20,6 +26,8 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ];
 const INSPECTION_SORT: { value: SortKey; label: string }[] = [{ value: "inspection", label: "Vistoria mais antiga" }];
 
+/** Baixo estoque: só conta o item que tem o alerta ligado no cadastro e cujo saldo chegou ao limite dele. */
+const isLowStock = (m: MaterialSummary, cfg: SectionConfig) => !!cfg.lowStock && isLowStockItem(m);
 const isOverdue = (m: MaterialSummary) => !!m.latestInspection && daysSince(m.latestInspection.inspectedAt) > OVERDUE_DAYS;
 /** Estado atual do item: nas abas com vistoria vem da vistoria mais recente. */
 const currentCondition = (m: MaterialSummary, cfg: SectionConfig) => (cfg.inspections ? m.latestInspection?.condition ?? null : m.condition);
@@ -42,22 +50,20 @@ function compareItems(a: MaterialSummary, b: MaterialSummary, key: SortKey, cfg:
   return diff || collator.compare(a.name, b.name);
 }
 
-export function MaterialsPage({ section }: { section: SectionConfig }) {
-  const [items, setItems] = useState<MaterialSummary[] | null>(null);
-  const [error, setError] = useState("");
+/** `initialId`: link direto (/comunicacao-visual/14) — a lista carrega normalmente e o modal já abre por cima. */
+export function MaterialsPage({ section, initialId }: { section: SectionConfig; initialId?: number }) {
+  const { prefs } = usePreferences();
+  const [items, setItems, error, retry] = useCachedList<MaterialSummary>(`materials:${section.key}`, () => api.listMaterials(section.key));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const [status, setStatus] = useState<StatusFilter>("todos");
+  const [statFilter, setStatFilter] = useState<StatFilter | null>(null);
   const [sort, setSort] = useState<SortKey>(section.categories.length ? "category" : "name");
   const [creating, setCreating] = useState(false);
   const toast = useToast();
   const hasCategories = section.categories.length > 0;
   const base = `/${section.slug}`;
-
-  useEffect(() => {
-    setItems(null);
-    api.listMaterials(section.key).then(setItems).catch((e) => setError(e.message));
-  }, [section.key]);
+  const detail = useDetailRoute(base, base, initialId);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { todos: items?.length ?? 0 };
@@ -69,13 +75,18 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
     const list = items ?? [];
     return {
       units: list.reduce((s, m) => s + m.quantity, 0),
-      photos: list.reduce((s, m) => s + m.photoCount, 0),
       attention: list.filter((m) => {
         const c = currentCondition(m, section);
         return c === "regular" || c === "danificado";
       }).length,
       empty: list.filter((m) => m.quantity === 0).length,
+      lowStock: list.filter((m) => isLowStock(m, section)).length,
+      noPhoto: list.filter((m) => m.photoCount === 0).length,
       pending: list.filter((m) => !m.latestInspection || isOverdue(m)).length,
+      // Materiais de MKT com reserva vencida (data final do evento passou) e retorno não confirmado.
+      needReturn: list.filter((m) => m.needsReturn).length,
+      // Materiais de MKT reservados para algum evento e ainda não devolvidos (mesmo antes da data de retorno).
+      inEvents: list.filter((m) => m.reservedQty > 0).length,
     };
   }, [items, section]);
 
@@ -89,6 +100,25 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
     return c;
   }, [items]);
 
+  const matchesStat = (m: MaterialSummary, f: StatFilter) => {
+    if (f === "attention") {
+      const c = currentCondition(m, section);
+      return c === "regular" || c === "danificado";
+    }
+    if (f === "empty") return m.quantity === 0;
+    if (f === "lowStock") return isLowStock(m, section);
+    if (f === "noPhoto") return m.photoCount === 0;
+    if (f === "pending") return !m.latestInspection || isOverdue(m);
+    if (f === "needReturn") return m.needsReturn;
+    return m.reservedQty > 0;
+  };
+  /** Clicar no contador filtra só os itens contados; clicar de novo volta ao normal. */
+  const toggleStat = (f: StatFilter) => {
+    setStatFilter((cur) => (cur === f ? null : f));
+    setFilter("todos");
+    setStatus("todos");
+  };
+
   const matchesQuery = (m: MaterialSummary, q: string) =>
     !q || [m.name, m.location, m.notes, hasCategories ? categoryLabel(m.category) : ""].some((s) => s.toLowerCase().includes(q));
 
@@ -97,6 +127,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
     return (items ?? [])
       .filter((m) => {
         if (filter !== "todos" && m.category !== filter) return false;
+        if (statFilter && !matchesStat(m, statFilter)) return false;
         if (section.inspections && status !== "todos") {
           if (status === "sem_vistoria") return !m.latestInspection && matchesQuery(m, q);
           if (status === "atrasada") return isOverdue(m) && matchesQuery(m, q);
@@ -105,7 +136,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
         return matchesQuery(m, q);
       })
       .sort((a, b) => compareItems(a, b, hasCategories ? sort : "name", section));
-  }, [items, query, filter, status, sort, hasCategories, section]);
+  }, [items, query, filter, status, statFilter, sort, hasCategories, section]);
 
   const filters: { value: Filter; label: string }[] = [
     { value: "todos", label: "Todos" },
@@ -133,35 +164,25 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
           <p>{section.intro}</p>
         </div>
         <div className="stats">
-          <div className="stat">
-            <span className="stat-num">{counts.todos}</span>
-            <span className="stat-label">Itens cadastrados</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">{stats.units}</span>
-            <span className="stat-label">Unidades no total</span>
-          </div>
-          {section.condition ? (
-            <div className={`stat ${stats.attention ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.attention}</span>
-              <span className="stat-label">Precisam de atenção</span>
-            </div>
+          <Stat num={counts.todos} label="Itens cadastrados" />
+          {section.reservations ? (
+            <Stat num={stats.inEvents} label="Em eventos" active={statFilter === "inEvents"} onClick={() => toggleStat("inEvents")} />
           ) : (
-            <div className={`stat ${stats.empty ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.empty}</span>
-              <span className="stat-label">Sem estoque</span>
-            </div>
+            <Stat num={stats.units} label="Unidades no total" />
+          )}
+          {section.condition ? (
+            <Stat num={stats.attention} label="Precisam de atenção" alert={stats.attention > 0} active={statFilter === "attention"} onClick={() => toggleStat("attention")} />
+          ) : (
+            <Stat num={stats.empty} label="Sem estoque" alert={stats.empty > 0} active={statFilter === "empty"} onClick={() => toggleStat("empty")} />
           )}
           {section.inspections ? (
-            <div className={`stat ${stats.pending ? "stat-alert" : ""}`}>
-              <span className="stat-num">{stats.pending}</span>
-              <span className="stat-label">Sem vistoria ou atrasadas</span>
-            </div>
+            <Stat num={stats.pending} label="Sem vistoria ou atrasadas" alert={stats.pending > 0} active={statFilter === "pending"} onClick={() => toggleStat("pending")} />
+          ) : section.reservations ? (
+            <Stat num={stats.needReturn} label="Precisam retornar" alert={stats.needReturn > 0} active={statFilter === "needReturn"} onClick={() => toggleStat("needReturn")} />
+          ) : section.lowStock ? (
+            <Stat num={stats.lowStock} label="Baixo estoque" alert={stats.lowStock > 0} active={statFilter === "lowStock"} onClick={() => toggleStat("lowStock")} />
           ) : (
-            <div className="stat">
-              <span className="stat-num">{stats.photos}</span>
-              <span className="stat-label">Fotos registradas</span>
-            </div>
+            <Stat num={stats.noPhoto} label="Sem foto" alert={stats.noPhoto > 0} active={statFilter === "noPhoto"} onClick={() => toggleStat("noPhoto")} />
           )}
         </div>
       </section>
@@ -195,7 +216,10 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
       {hasCategories && (
         <nav className="chips" aria-label="Filtrar por tipo">
           {filters.map((f) => (
-            <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => setFilter(f.value)}>
+            <button key={f.value} className={`chip ${filter === f.value ? "is-active" : ""}`} onClick={() => {
+                setFilter(f.value);
+                setStatFilter(null);
+              }}>
               {f.label}
               <span className="chip-count">{counts[f.value] ?? 0}</span>
             </button>
@@ -206,7 +230,10 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
       {section.inspections && (
         <nav className="chips" aria-label="Filtrar por estado">
           {statusFilters.map((f) => (
-            <button key={f.value} className={`chip ${status === f.value ? "is-active" : ""}`} onClick={() => setStatus(f.value)}>
+            <button key={f.value} className={`chip ${status === f.value ? "is-active" : ""}`} onClick={() => {
+                setStatus(f.value);
+                setStatFilter(null);
+              }}>
               {f.label}
               <span className="chip-count">{statusCounts[f.value] ?? 0}</span>
             </button>
@@ -214,7 +241,7 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
         </nav>
       )}
 
-      {error && <p className="form-error">{error}</p>}
+      {error && <ErrorState message={error} onRetry={retry} title={`Não foi possível carregar ${section.label.toLowerCase()}`} />}
 
       {!items && !error && (
         <div className="grid">
@@ -241,34 +268,32 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
         <EmptyState icon={<Search size={32} />} title="Nada encontrado" text="Nenhum item corresponde à busca ou ao tipo selecionado." />
       )}
 
-      <div className="grid">
+      <div className={`grid grid-${prefs.itemSize}`}>
         {visible.map((m) => (
           <a
             key={m.id}
             href={`${base}/${m.id}`}
             className="card vehicle-card"
             onClick={(e) => {
+              // Ctrl/Cmd/botão do meio continuam abrindo em nova aba; clique normal abre o modal.
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
-              navigate(`${base}/${m.id}`);
+              detail.open(m.id);
             }}
           >
-            <div className={`mosaic mosaic-${Math.min(m.coverPhotoIds.length, 4)}`}>
-              {m.coverPhotoIds.length === 0 ? (
-                <div className="mosaic-empty">
-                  <ImageOff size={26} strokeWidth={1.5} />
-                  <span>Sem fotos</span>
-                </div>
-              ) : (
-                m.coverPhotoIds.map((id, idx) => <img key={id} src={materialPhotoUrl(id, idx === 0 ? 640 : 320, idx === 0 ? 420 : 210)} alt="" loading="lazy" />)
-              )}
-              {m.photoCount > 4 && <span className="mosaic-more">+{m.photoCount - 4}</span>}
-            </div>
+            <CoverPhoto src={m.coverPhotoIds[0] ? materialPhotoUrl(m.coverPhotoIds[0], 800, 450) : null} count={m.photoCount} />
             <div className="vehicle-card-body">
               <div className="vehicle-card-top">
                 {hasCategories ? <span className="category-tag">{categoryLabel(m.category)}</span> : <span />}
-                {section.condition ? <ConditionBadge condition={currentCondition(m, section)} /> : m.quantity === 0 ? <span className="badge badge-danificado"><span className="badge-dot" />Sem estoque</span> : null}
+                {section.condition ? <ConditionBadge condition={currentCondition(m, section)} /> : m.quantity === 0 ? <span className="badge badge-danificado"><span className="badge-dot" />Sem estoque</span> : isLowStock(m, section) ? <span className="badge badge-lowstock"><AlertTriangle size={13} />Baixo estoque</span> : null}
               </div>
               <h3>{m.name}</h3>
+              {section.reservations && m.reservedQty > 0 && (
+                <span className={`badge ${m.needsReturn ? "badge-return" : "badge-reserved"} card-reserve`}>
+                  {m.needsReturn ? <AlertTriangle size={14} /> : <CalendarClock size={14} />}
+                  {m.needsReturn ? "Precisa retornar" : "Reservado"} · {m.reservedQty} un
+                </span>
+              )}
               <p className="muted">
                 {m.location ? (
                   <span className="inline-icon">
@@ -315,7 +340,28 @@ export function MaterialsPage({ section }: { section: SectionConfig }) {
           onClose={() => setCreating(false)}
           onSaved={(m, failed) => {
             failed ? toast(`${failed} foto(s) não puderam ser enviadas.`, "error") : toast(`"${m.name}" cadastrado.`);
-            navigate(`${base}/${m.id}`);
+            setCreating(false);
+            // O modal confirma as contagens reais (fotos enviadas etc.) ao carregar o detalhe.
+            setItems((cur) =>
+              cur
+                ? [...cur, { ...m, photoCount: 0, coverPhotoIds: [], reservedQty: 0, needsReturn: false, inspectionCount: 0, latestInspection: null }]
+                : cur,
+            );
+            detail.open(m.id);
+          }}
+        />
+      )}
+
+      {detail.id !== null && (
+        <MaterialDetailModal
+          id={detail.id}
+          section={section}
+          summary={items?.find((m) => m.id === detail.id) ?? null}
+          onClose={detail.close}
+          onUpdated={(u) => setItems((cur) => (cur ? cur.map((m) => (m.id === u.id ? u : m)) : cur))}
+          onDeleted={(id) => {
+            setItems((cur) => (cur ? cur.filter((m) => m.id !== id) : cur));
+            detail.close();
           }}
         />
       )}

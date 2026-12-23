@@ -27,6 +27,11 @@ export const photoUrl = (id: number, w = 800, h?: number) =>
   `/.netlify/images?url=${encodeURIComponent(`/api/photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
 export const photoOriginalUrl = (id: number) => `/api/photos/${id}`;
 
+/** Fotos "base" do veículo (cadastro), separadas das fotos de vistoria. */
+export const vehiclePhotoUrl = (id: number, w = 800, h?: number) =>
+  `/.netlify/images?url=${encodeURIComponent(`/api/vehicle-photos/${id}`)}&w=${w}${h ? `&h=${h}&fit=cover` : ""}&fm=webp&q=78`;
+export const vehiclePhotoOriginalUrl = (id: number) => `/api/vehicle-photos/${id}`;
+
 export const formatDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 
@@ -43,8 +48,8 @@ export const relativeDays = (iso: string) => {
   return `há ${y} ${y === 1 ? "ano" : "anos"}`;
 };
 
-/** Vistoria com mais de 90 dias é considerada atrasada. */
-export const OVERDUE_DAYS = 90;
+/** Vistoria com mais de 30 dias é considerada atrasada (Plotagens e Comunicação visual). */
+export const OVERDUE_DAYS = 30;
 
 /** Redimensiona e comprime a foto no navegador antes do envio (máx. 1920px, JPEG). */
 export async function compressImage(file: File, maxSide = 1920, quality = 0.85): Promise<Blob> {
@@ -64,8 +69,9 @@ export async function compressImage(file: File, maxSide = 1920, quality = 0.85):
   }
 }
 
-export function navigate(to: string) {
-  window.history.pushState({}, "", to);
+export function navigate(to: string, replace = false) {
+  if (replace) window.history.replaceState({}, "", to);
+  else window.history.pushState({}, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo({ top: 0 });
 }
@@ -100,6 +106,10 @@ export type SectionConfig = {
   condition: boolean;
   /** O estado vem de vistorias periódicas com fotos (como as plotagens), não de edição manual. */
   inspections: boolean;
+  /** Itens reservados para eventos do calendário (saem do estoque até a confirmação de retorno). */
+  reservations: boolean;
+  /** Cada item pode ter o seu próprio alerta de "Baixo estoque" (liga/desliga + limite), configurado no cadastro. */
+  lowStock?: boolean;
   eyebrow: string;
   headline: [string, string];
   intro: string;
@@ -110,32 +120,32 @@ export type SectionConfig = {
 /** Em ordem alfabética (é a ordem das abas). Mantenha em sincronia com SECTIONS em netlify/server/index.ts. */
 export const SECTIONS: SectionConfig[] = [
   {
-    key: "brindes", slug: "brindes", label: "Brindes", singular: "brinde", categories: [], movements: true, condition: false, inspections: false,
+    key: "brindes", slug: "brindes", label: "Brindes", singular: "brinde", categories: [], movements: true, condition: false, inspections: false, reservations: false, lowStock: true,
     eyebrow: "Brindes", headline: ["Brindes no estoque,", "sempre contados."], intro: "Controle os brindes com entradas e saídas, saiba o saldo atual e quem retirou.",
     nameHint: "Caneta personalizada, ecobag, chaveiro…", photoHint: "ou escolha várias de uma vez — o brinde, a embalagem, detalhes",
   },
   {
-    key: "comunicacao_visual", slug: "comunicacao-visual", label: "Comunicação visual", singular: "item", categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true,
+    key: "comunicacao_visual", slug: "comunicacao-visual", label: "Comunicação visual", singular: "item", categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, reservations: false,
     eyebrow: "Comunicação visual", headline: ["Lonas e painéis,", "tudo catalogado."], intro: "Cadastre lonas e painéis rodoviários com fotos, medidas e onde estão guardados.",
     nameHint: "Lona fachada Black Friday 6x3 m", photoHint: "ou escolha várias de uma vez — peça completa, detalhes, medidas",
   },
   {
-    key: "consumiveis", slug: "consumiveis", label: "Consumíveis", singular: "consumível", categories: [], movements: true, condition: false, inspections: false,
+    key: "consumiveis", slug: "consumiveis", label: "Consumíveis", singular: "consumível", categories: [], movements: true, condition: false, inspections: false, reservations: false, lowStock: true,
     eyebrow: "Consumíveis", headline: ["Copos e guardanapos,", "sem faltar nos eventos."], intro: "Cadastre os consumíveis dos eventos e acompanhe o saldo a cada entrada e saída.",
     nameHint: "Copo descartável 200 ml, guardanapo…", photoHint: "ou escolha várias de uma vez — o item e a embalagem",
   },
   {
-    key: "estruturas", slug: "estruturas", label: "Estruturas", singular: "estrutura", categories: [], movements: false, condition: true, inspections: false,
+    key: "estruturas", slug: "estruturas", label: "Estruturas", singular: "estrutura", categories: [], movements: false, condition: true, inspections: false, reservations: false,
     eyebrow: "Estruturas", headline: ["Bases e varetas,", "cada peça no seu lugar."], intro: "Controle bases de windbanner, varetas e outras estruturas, com fotos e estado de conservação.",
     nameHint: "Base de windbanner, vareta de windbanner…", photoHint: "ou escolha várias de uma vez — peça montada, detalhes",
   },
   {
-    key: "ferramentas", slug: "ferramentas", label: "Ferramentas", singular: "ferramenta", categories: [], movements: false, condition: true, inspections: false,
+    key: "ferramentas", slug: "ferramentas", label: "Ferramentas", singular: "ferramenta", categories: [], movements: false, condition: true, inspections: false, reservations: false,
     eyebrow: "Ferramentas", headline: ["Alicates e furadeiras,", "à mão quando precisar."], intro: "Cadastre as ferramentas com fotos, estado e onde ficam guardadas.",
     nameHint: "Furadeira, alicate, marreta, caixa de ferramentas…", photoHint: "ou escolha várias de uma vez — ferramenta, acessórios, maleta",
   },
   {
-    key: "materiais", slug: "materiais", label: "Materiais de MKT", singular: "material", categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false,
+    key: "materiais", slug: "materiais", label: "Materiais de MKT", singular: "material", categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false, reservations: true,
     eyebrow: "Materiais de marketing", headline: ["Infláveis, tendas e lonas,", "tudo à vista."], intro: "Cadastre os materiais de marketing com fotos e saiba o que existe, onde está guardado e em que estado.",
     nameHint: "Inflável boneco 6 m", photoHint: "ou escolha várias de uma vez — material montado, detalhes, embalagem",
   },
@@ -169,3 +179,16 @@ export const formatDateTime = (iso: string) =>
 
 /** Comparador alfabético em português (ignora acentos e maiúsculas). */
 export const collator = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });
+
+/** Baixo estoque configurado no próprio item: ligado, com limite, e saldo igual ou abaixo dele. */
+export const isLowStockItem = (m: { quantity: number; lowStockEnabled: boolean; lowStockLimit: number | null }) =>
+  m.lowStockEnabled && m.lowStockLimit !== null && m.quantity <= m.lowStockLimit;
+
+/** 5544991234567 → (44) 99123-4567 (só para exibir; o valor guardado são os dígitos com DDI). */
+export function formatPhone(p: string | null | undefined) {
+  const d = (p ?? "").replace(/\D/g, "");
+  const n = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+  if (n.length === 11) return `(${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}`;
+  if (n.length === 10) return `(${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`;
+  return p ?? "";
+}

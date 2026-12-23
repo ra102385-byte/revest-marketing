@@ -24,7 +24,7 @@ export function UsersModal({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setError("");
     try {
-      await api.createUser({ name, username, password });
+      await api.createUser({ name, username, password, role: "editor", phone: "", email: "" });
       setName("");
       setUsername("");
       setPassword("");

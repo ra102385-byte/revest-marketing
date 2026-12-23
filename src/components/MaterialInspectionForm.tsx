@@ -1,10 +1,11 @@
+import { useAuth } from "../auth";
+import { useAutoName } from "../preferences";
 import { useState, type FormEvent } from "react";
 import { api, type MaterialInspection } from "../api";
 import { MATERIAL_CONDITIONS, type MaterialCondition } from "../lib";
+import { todayYmd } from "../calendar-lib";
 import { Field, Modal } from "./ui";
 import { PhotoPicker, uploadAll, type PendingPhoto } from "./PhotoPicker";
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 /** Nova vistoria de um item de Comunicação visual (lona, painel…): estado, fotos, data, responsável e observações. */
 export function MaterialInspectionForm({
@@ -19,8 +20,10 @@ export function MaterialInspectionForm({
   onSaved: (failedUploads: number) => void;
 }) {
   const [condition, setCondition] = useState<MaterialCondition | null>(null);
-  const [date, setDate] = useState(today());
-  const [inspector, setInspector] = useState(() => localStorage.getItem("inspector") ?? "");
+  const [date, setDate] = useState(() => todayYmd());
+  const { user } = useAuth();
+  // Sem localStorage compartilhado: o nome vem do usuário logado e só se a preferência "preenchimento automático" estiver ligada.
+  const [inspector, setInspector] = useState(useAutoName(user.name));
   const [notes, setNotes] = useState("");
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [progress, setProgress] = useState<Record<string, "uploading" | "done" | "error">>({});
@@ -35,14 +38,13 @@ export function MaterialInspectionForm({
     setSaving(true);
     setError("");
     try {
-      localStorage.setItem("inspector", inspector);
       const inspection: MaterialInspection = await api.createMaterialInspection(materialId, {
         condition,
         inspector,
         notes,
         inspectedAt: new Date(`${date}T12:00:00`).toISOString(),
       });
-      const failed = await uploadAll(inspection.id, photos, (id, f) => api.uploadInspectionPhoto(id, f), setProgress);
+      const failed = await uploadAll(inspection.id, photos, (id, f, _a, note) => api.uploadInspectionPhoto(id, f, note), setProgress);
       onSaved(failed);
     } catch (err) {
       setError((err as Error).message);
@@ -82,13 +84,14 @@ export function MaterialInspectionForm({
             disabled={saving}
             progress={progress}
             showAngle={false}
+            showNote
             hint="ou escolha várias de uma vez — visão geral, cantos, ilhoses, trechos desbotados ou rasgados"
           />
         </div>
 
         <div className="form-row">
           <Field label="Data da vistoria">
-            <input type="date" className="input" value={date} max={today()} onChange={(e) => setDate(e.target.value)} disabled={saving} />
+            <input type="date" className="input" value={date} max={todayYmd()} onChange={(e) => setDate(e.target.value)} disabled={saving} />
           </Field>
           <Field label="Responsável pela vistoria">
             <input className="input" value={inspector} onChange={(e) => setInspector(e.target.value)} placeholder="Seu nome" disabled={saving} />
@@ -127,14 +130,14 @@ export function AddInspectionPhotosModal({ inspectionId, onClose, onSaved }: { i
 
   async function submit() {
     setSaving(true);
-    const failed = await uploadAll(inspectionId, photos, (id, f) => api.uploadInspectionPhoto(id, f), setProgress);
+    const failed = await uploadAll(inspectionId, photos, (id, f, _a, note) => api.uploadInspectionPhoto(id, f, note), setProgress);
     onSaved(failed);
   }
 
   return (
     <Modal title="Adicionar fotos" subtitle="As fotos são anexadas a esta vistoria" onClose={saving ? () => {} : onClose} wide>
       <div className="form">
-        <PhotoPicker photos={photos} onChange={setPhotos} disabled={saving} progress={progress} showAngle={false} hint="ou escolha várias de uma vez" />
+        <PhotoPicker photos={photos} onChange={setPhotos} disabled={saving} progress={progress} showAngle={false} showNote hint="ou escolha várias de uma vez" />
         <div className="form-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
             Cancelar

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ImageUp, Trash2, X } from "lucide-react";
 import type { Photo } from "../api";
 import { angleLabel, photoOriginalUrl, photoUrl } from "../lib";
+import { useBodyScrollLock } from "./scrollLock";
 
 type LightboxPhoto = { id: number; angle?: string };
 
@@ -11,6 +12,7 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
   caption,
   onClose,
   onDelete,
+  onMakeCover,
   srcFor = photoUrl,
   originalFor = photoOriginalUrl,
   labelFor = (p) => (p.angle ? angleLabel(p.angle) : "Foto"),
@@ -20,6 +22,8 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
   caption?: string;
   onClose: () => void;
   onDelete?: (p: P) => void;
+  /** Define esta foto como capa do item/veículo (só quando fizer sentido). */
+  onMakeCover?: (p: P) => void;
   srcFor?: (id: number, w: number, h?: number) => string;
   originalFor?: (id: number) => string;
   labelFor?: (p: P) => string;
@@ -35,12 +39,9 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
       if (e.key === "ArrowLeft") go(-1);
     };
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
+    return () => window.removeEventListener("keydown", onKey);
   });
+  useBodyScrollLock();
 
   if (!photo) return null;
   return (
@@ -57,6 +58,11 @@ export function Lightbox<P extends LightboxPhoto = Photo>({
           <a className="icon-btn icon-btn-light" href={originalFor(photo.id)} target="_blank" rel="noreferrer" aria-label="Abrir original">
             <Download size={19} />
           </a>
+          {onMakeCover && (
+            <button className="icon-btn icon-btn-light" onClick={() => onMakeCover(photo)} aria-label="Definir como capa" title="Definir como capa">
+              <ImageUp size={19} />
+            </button>
+          )}
           {onDelete && (
             <button className="icon-btn icon-btn-light" onClick={() => onDelete(photo)} aria-label="Excluir foto">
               <Trash2 size={19} />

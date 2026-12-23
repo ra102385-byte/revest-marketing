@@ -1,15 +1,30 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Search } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2 } from "lucide-react";
 import { api, type PublicItem } from "../api";
-import { collator, sectionByKey } from "../lib";
+import { ItemPicker } from "../components/ItemPicker";
+import { QtyStepper } from "../components/ui";
 
 const NAME_KEY = "withdraw-name";
 
+/** Acompanha o tema (atributo data-theme no <html>) para trocar os logotipos: no escuro entram as variantes claras. */
+function useDarkTheme() {
+  const read = () => document.documentElement.getAttribute("data-theme") === "dark";
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const mo = new MutationObserver(() => setDark(read()));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    setDark(read());
+    return () => mo.disconnect();
+  }, []);
+  return dark;
+}
+
 /** Página pública (sem login) aberta pelo QR Code: registra entrada/saída de itens. */
 export function WithdrawPage() {
+  const dark = useDarkTheme();
+  const logoTone = dark ? "light" : "dark"; // "-light" = logotipo claro (para fundo escuro); "-dark" = logotipo escuro (para fundo claro)
   const [items, setItems] = useState<PublicItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [filter, setFilter] = useState("");
   const [itemId, setItemId] = useState<number | "">("");
   const [type, setType] = useState<"entrada" | "saida">("saida");
   const [quantity, setQuantity] = useState<number | "">(1);
@@ -30,20 +45,17 @@ export function WithdrawPage() {
     load();
   }, []);
 
-  const grouped = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const map = new Map<string, PublicItem[]>();
-    for (const it of (items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q))) {
-      map.set(it.section, [...(map.get(it.section) ?? []), it]);
-    }
-    return [...map.entries()].sort((a, b) => collator.compare(sectionByKey(a[0]).label, sectionByKey(b[0]).label));
-  }, [items, filter]);
-
   const selected = items?.find((i) => i.id === itemId);
+  // Retirada: no máximo o saldo do item. Devolução/entrada: sem teto além do limite do sistema.
+  const maxQty = type === "saida" && selected ? Math.max(selected.quantity, 1) : undefined;
+  useEffect(() => {
+    if (maxQty !== undefined && Number(quantity) > maxQty) setQuantity(maxQty);
+  }, [maxQty, quantity]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!selected) return setError("Escolha o item.");
+    if (!notes.trim()) return setError("Informe a observação (evento, loja…).");
     setBusy(true);
     setError("");
     try {
@@ -65,7 +77,6 @@ export function WithdrawPage() {
     setItemId("");
     setQuantity(1);
     setNotes("");
-    setFilter("");
     load();
   }
 
@@ -73,9 +84,9 @@ export function WithdrawPage() {
     <div className="withdraw">
       <header className="withdraw-head">
         <div className="login-logos">
-          <img src="/logos/revest.png" alt="Revest" />
-          <img src="/logos/red.jpg" alt="Revest Red" />
-          <img src="/logos/atelier.jpg" alt="Atelier Portinari" />
+          <img src="/logos/revest.png" alt="Revest" className="is-square" />
+          <img src={`/logos/red-${logoTone}.png`} alt="Revest Red" />
+          <img src={`/logos/atelier-${logoTone}.png`} alt="Atelier Portinari" />
         </div>
         <h1>Retirada e devolução</h1>
         <p className="muted">Registre o que você pegou ou devolveu.</p>
@@ -111,38 +122,24 @@ export function WithdrawPage() {
 
           <div className="field">
             <span className="field-label">Item *</span>
-            <div className="search search-sm">
-              <Search size={17} />
-              <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar item…" />
-            </div>
-            <select className="input input-lg" value={itemId} onChange={(e) => setItemId(e.target.value ? Number(e.target.value) : "")} required disabled={busy || !items}>
-              <option value="">{items ? "Escolha o item" : "Carregando…"}</option>
-              {grouped.map(([key, list]) => (
-                <optgroup key={key} label={sectionByKey(key).label}>
-                  {list.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name} — saldo {i.quantity}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <ItemPicker items={items} value={itemId} onChange={setItemId} disabled={busy} disableEmpty={type === "saida"} />
             {loadError && <span className="form-error">{loadError}</span>}
           </div>
 
           <div className="form-row">
-            <label className="field">
+            <div className="field">
               <span className="field-label">Quantidade *</span>
-              <input className="input input-lg" type="number" inputMode="numeric" min={1} value={quantity} onChange={(e) => setQuantity(e.target.value === "" ? "" : Number(e.target.value))} required disabled={busy} />
-            </label>
+              <QtyStepper value={quantity} onChange={setQuantity} min={1} max={maxQty} disabled={busy} />
+              {maxQty !== undefined && selected && selected.quantity > 0 && <small className="muted">Disponível: {selected.quantity}</small>}
+            </div>
             <label className="field">
-              <span className="field-label">Observação</span>
-              <input className="input input-lg" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Evento, loja…" disabled={busy} />
+              <span className="field-label">Observação *</span>
+              <input className="input input-lg" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Evento, loja…" required disabled={busy} />
             </label>
           </div>
 
           {error && <p className="form-error">{error}</p>}
-          <button className="btn btn-primary btn-lg" disabled={busy || !selected || !person.trim() || Number(quantity) < 1}>
+          <button className="btn btn-primary btn-lg" disabled={busy || !selected || !person.trim() || !notes.trim() || Number(quantity) < 1}>
             {busy ? "Registrando…" : type === "entrada" ? "Registrar entrada" : "Registrar retirada"}
           </button>
         </form>

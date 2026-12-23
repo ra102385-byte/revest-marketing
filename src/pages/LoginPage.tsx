@@ -2,7 +2,10 @@ import { useState, type FormEvent } from "react";
 import { Lock, User } from "lucide-react";
 import { api, type AppUser } from "../api";
 
-const LOGOS = ["/logos/revest.png", "/logos/red.jpg", "/logos/atelier.jpg"];
+// Versões com fundo transparente: as escuras no card e na marca d'água (sobre o degradê claro).
+const LOGOS = ["/logos/revest.png", "/logos/red-dark.png", "/logos/atelier-dark.png"];
+// Marca d'água do fundo: o "R" sem o quadrado amarelo (revest-mark.png, fundo transparente).
+const BG_LOGOS = ["/logos/revest-mark.png", "/logos/red-dark.png", "/logos/atelier-dark.png"];
 
 export function LoginPage({ needsSetup, onLogin }: { needsSetup: boolean; onLogin: (u: AppUser) => void }) {
   const [name, setName] = useState("");
@@ -27,13 +30,13 @@ export function LoginPage({ needsSetup, onLogin }: { needsSetup: boolean; onLogi
     <div className="login">
       <div className="login-bg" aria-hidden>
         {Array.from({ length: 30 }).map((_, i) => (
-          <img key={i} src={LOGOS[i % LOGOS.length]} alt="" loading="lazy" />
+          <img key={i} src={BG_LOGOS[i % BG_LOGOS.length]} alt="" loading="lazy" />
         ))}
       </div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-logos">
-          {LOGOS.map((l) => (
-            <img key={l} src={l} alt="" />
+          {LOGOS.map((l, i) => (
+            <img key={l} src={l} alt="" className={i === 0 ? "is-square" : ""} />
           ))}
         </div>
         <h1>Grupo Revest</h1>
