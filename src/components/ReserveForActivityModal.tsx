@@ -91,7 +91,7 @@ export function ReserveForActivityModal({ activity, onClose, onSaved }: { activi
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </button>
-          <button type="submit" className="btn btn-dark" disabled={!valid || saving}>
+          <button type="submit" className="btn btn-primary" disabled={!valid || saving}>
             {saving ? "Reservando…" : "Reservar"}
           </button>
         </div>

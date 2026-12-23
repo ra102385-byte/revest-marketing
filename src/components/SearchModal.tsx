@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { CalendarDays, Car, ExternalLink, Kanban, Package, Search, X } from "lucide-react";
 import { api, type Activity, type SearchResults } from "../api";
 import { brDate } from "../calendar-lib";
@@ -58,8 +58,8 @@ function Thumb({
           borderRadius: 6,
           objectFit: "cover",
           flexShrink: 0,
-          border: "1px solid var(--border, #27272a)",
-          background: "rgba(255,255,255,0.04)",
+          border: "1px solid var(--line)",
+          background: "var(--paper-2)",
         }}
       />
     );
@@ -75,8 +75,8 @@ function Thumb({
         display: "grid",
         placeItems: "center",
         flexShrink: 0,
-        border: "1px solid var(--border, #27272a)",
-        background: "rgba(255,255,255,0.04)",
+        border: "1px solid var(--line)",
+        background: "var(--paper-2)",
         opacity: 0.72,
       }}
     >
@@ -85,13 +85,14 @@ function Thumb({
   );
 }
 
-export function SearchModal({ onClose }: { onClose: () => void }) {
+export function SearchModal({ onClose, anchorRef }: { onClose: () => void; anchorRef?: RefObject<HTMLElement | null> }) {
   const [query, setQuery] = useState("");
   const [activities, setActivities] = useState<Activity[]>([]);
   const [materials, setMaterials] = useState<SearchMaterialRow[]>([]);
   const [vehicles, setVehicles] = useState<SearchVehicleRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [trelloTick, setTrelloTick] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(-1);
   const [anchor, setAnchor] = useState<{ top: number; right: number }>({ top: 56, right: 16 });
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -103,14 +104,8 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const updateAnchor = () => {
-      const candidates = Array.from(
-        document.querySelectorAll<HTMLElement>("header button, header .search-trigger, [aria-label*='Buscar' i]"),
-      );
-      const trigger = candidates.find((el) => {
-        const txt = (el.textContent || el.getAttribute("aria-label") || "").toLowerCase();
-        return txt.includes("buscar no sistema") && el.getBoundingClientRect().width > 0;
-      });
-      if (trigger) {
+      const trigger = anchorRef?.current;
+      if (trigger && trigger.getBoundingClientRect().width > 0) {
         const rect = trigger.getBoundingClientRect();
         setAnchor({
           top: Math.round(rect.bottom + 8),
@@ -121,24 +116,28 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
     updateAnchor();
     window.addEventListener("resize", updateAnchor);
     return () => window.removeEventListener("resize", updateAnchor);
-  }, []);
+  }, [anchorRef]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    const onClickOutside = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", onKey);
+    const onClickOutside = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node) && !anchorRef?.current?.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onClickOutside);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onClickOutside);
     };
-  }, [onClose]);
+  }, [onClose, anchorRef]);
 
   useEffect(() => {
     const onTrelloUpdate = () => setTrelloTick((n) => n + 1);
@@ -274,67 +273,42 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
     localResults.length +
     trelloResults.length;
 
-  const rowStyle: React.CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    width: "100%",
-    padding: "6px 8px",
-    borderRadius: 8,
-    border: "none",
-    background: "transparent",
-    color: "inherit",
-    textAlign: "left",
-    cursor: "pointer",
-    transition: "background 120ms ease",
+  useEffect(() => {
+    setActiveIdx(-1);
+  }, [query, totalFound]);
+
+  const handleBoxKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+    const rows = Array.from(boxRef.current?.querySelectorAll<HTMLButtonElement>("[data-search-row]") ?? []);
+    if (!rows.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = (activeIdx + 1) % rows.length;
+      setActiveIdx(next);
+      rows[next]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = (activeIdx - 1 + rows.length) % rows.length;
+      setActiveIdx(next);
+      rows[next]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && activeIdx >= 0 && rows[activeIdx]) {
+      e.preventDefault();
+      rows[activeIdx].click();
+    }
   };
 
-  const sectionLabelStyle: React.CSSProperties = {
-    fontSize: 10.5,
-    fontWeight: 700,
-    letterSpacing: "0.04em",
-    textTransform: "uppercase",
-    opacity: 0.6,
-    padding: "2px 8px 4px",
-    display: "flex",
-    alignItems: "center",
-    gap: 5,
-  };
+  let rowCounter = 0;
 
   return (
     <div
       ref={boxRef}
       role="listbox"
       aria-label="Resultados da busca"
-      style={{
-        position: "fixed",
-        top: anchor.top,
-        right: anchor.right,
-        zIndex: 1200,
-        width: "min(420px, calc(100vw - 24px))",
-        maxHeight: "min(460px, calc(100vh - 84px))",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--surface, #18181b)",
-        color: "var(--text, #f4f4f5)",
-        border: "1px solid var(--border, #3f3f46)",
-        borderRadius: 12,
-        boxShadow: "0 18px 42px rgba(0,0,0,0.48)",
-        overflow: "hidden",
-      }}
+      onKeyDown={handleBoxKeyDown}
+      className="search-dd"
+      style={{ top: anchor.top, right: anchor.right }}
     >
-      <style>{`.search-dd-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }`}</style>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "8px 10px",
-          borderBottom: "1px solid var(--border, #27272a)",
-          background: "rgba(255,255,255,0.02)",
-        }}
-      >
+      <div className="search-dd-head">
         <Search size={15} aria-hidden style={{ opacity: 0.65, flexShrink: 0 }} />
         <input
           ref={inputRef}
@@ -344,14 +318,6 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Buscar no sistema..."
           aria-label="Buscar no sistema"
-          style={{
-            flex: 1,
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            color: "inherit",
-            fontSize: 13.5,
-          }}
         />
         <button
           type="button"
@@ -370,46 +336,47 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
-      <div style={{ padding: 6, overflowY: "auto", display: "grid", gap: 8 }}>
+      <div className="search-dd-body">
         {words.length === 0 ? (
-          <div style={{ padding: "10px 8px", fontSize: 12.5, opacity: 0.7 }}>
+          <div className="search-dd-hint">
             Digite para buscar em Brindes, Comunicação visual, Consumíveis, Estruturas, Ferramentas, Materiais de MKT, Plotagens, Calendário e Trello.
           </div>
         ) : loading ? (
-          <div style={{ padding: "10px 8px", fontSize: 12.5, opacity: 0.7 }}>Carregando…</div>
+          <div className="search-dd-hint">Carregando…</div>
         ) : totalFound === 0 ? (
-          <div role="status" style={{ padding: "10px 8px", fontSize: 12.5, opacity: 0.7 }}>
+          <div role="status" className="search-dd-hint">
             Nada encontrado para “{query}”.
           </div>
         ) : (
           <>
             {materialGroups.map((group) => (
               <div key={group.slug}>
-                <div style={sectionLabelStyle}>
+                <div className="search-dd-section">
                   <Package size={12} aria-hidden /> {group.label} ({group.items.length})
                 </div>
-                <div style={{ display: "grid", gap: 2 }}>
+                <div className="search-dd-group">
                   {group.items.map((m) => {
+                    const idx = rowCounter++;
                     const thumbSrc = m.coverPhotoId ? materialPhotoUrl(m.coverPhotoId, 96, 96) : null;
                     return (
                       <button
                         key={`${group.slug}-${m.id}`}
                         type="button"
-                        style={rowStyle}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.06)")}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                        role="option"
+                        aria-selected={idx === activeIdx}
+                        data-search-row
+                        className={`search-dd-row ${idx === activeIdx ? "is-active" : ""}`}
+                        onMouseEnter={() => setActiveIdx(idx)}
                         onClick={() => {
                           navigate(`/${group.slug}/${m.id}`);
                           onClose();
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                        <div className="search-dd-row-main">
                           <Thumb src={thumbSrc} alt={m.name} fallback={<Package size={15} />} />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {m.name}
-                            </div>
-                            <div style={{ fontSize: 11.5, opacity: 0.65, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          <div className="search-dd-row-text">
+                            <div className="search-dd-row-title">{m.name}</div>
+                            <div className="search-dd-row-sub">
                               {[group.label, `Qtd: ${m.quantity}`, m.location].filter(Boolean).join(" · ")}
                             </div>
                           </div>
@@ -423,102 +390,111 @@ export function SearchModal({ onClose }: { onClose: () => void }) {
 
             {vehicleResults.length > 0 && (
               <div>
-                <div style={sectionLabelStyle}>
+                <div className="search-dd-section">
                   <Car size={12} aria-hidden /> Plotagens ({vehicleResults.length})
                 </div>
-                <div style={{ display: "grid", gap: 2 }}>
-                  {vehicleResults.map((v) => (
-                    <button
-                      key={v.id}
-                      type="button"
-                      style={rowStyle}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.06)")}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                      onClick={() => {
-                        navigate(`/veiculos/${v.id}`);
-                        onClose();
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                        <Thumb src={vehicleThumbUrl(v)} alt={v.model} fallback={<Car size={15} />} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {v.model}
-                          </div>
-                          <div style={{ fontSize: 11.5, opacity: 0.65, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {[v.plate, v.unit].filter(Boolean).join(" · ")}
+                <div className="search-dd-group">
+                  {vehicleResults.map((v) => {
+                    const idx = rowCounter++;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeIdx}
+                        data-search-row
+                        className={`search-dd-row ${idx === activeIdx ? "is-active" : ""}`}
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={() => {
+                          navigate(`/veiculos/${v.id}`);
+                          onClose();
+                        }}
+                      >
+                        <div className="search-dd-row-main">
+                          <Thumb src={vehicleThumbUrl(v)} alt={v.model} fallback={<Car size={15} />} />
+                          <div className="search-dd-row-text">
+                            <div className="search-dd-row-title">{v.model}</div>
+                            <div className="search-dd-row-sub">
+                              {[v.plate, v.unit].filter(Boolean).join(" · ")}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {localResults.length > 0 && (
               <div>
-                <div style={sectionLabelStyle}>
+                <div className="search-dd-section">
                   <CalendarDays size={12} aria-hidden /> Calendário ({localResults.length})
                 </div>
-                <div style={{ display: "grid", gap: 2 }}>
-                  {localResults.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      style={rowStyle}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.06)")}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                      onClick={() => openLocalActivity(a)}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                        <Thumb src={null} alt={a.title} fallback={<CalendarDays size={15} />} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {a.title}
-                          </div>
-                          <div style={{ fontSize: 11.5, opacity: 0.65, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {[brDate(a.date), a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}
+                <div className="search-dd-group">
+                  {localResults.map((a) => {
+                    const idx = rowCounter++;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeIdx}
+                        data-search-row
+                        className={`search-dd-row ${idx === activeIdx ? "is-active" : ""}`}
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={() => openLocalActivity(a)}
+                      >
+                        <div className="search-dd-row-main">
+                          <Thumb src={null} alt={a.title} fallback={<CalendarDays size={15} />} />
+                          <div className="search-dd-row-text">
+                            <div className="search-dd-row-title">{a.title}</div>
+                            <div className="search-dd-row-sub">
+                              {[brDate(a.date), a.stores.join(", "), a.responsibles.join(", ")].filter(Boolean).join(" · ")}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {trelloResults.length > 0 && (
               <div>
-                <div style={sectionLabelStyle}>
+                <div className="search-dd-section">
                   <Kanban size={12} aria-hidden /> Trello ({trelloResults.length})
                 </div>
-                <div style={{ display: "grid", gap: 2 }}>
-                  {trelloResults.map((item) => (
-                    <button
-                      key={item.externalId}
-                      type="button"
-                      style={rowStyle}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.06)")}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                      onClick={() => openTrelloCard(item)}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                        <Thumb src={null} alt={item.title} fallback={<Kanban size={15} />} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {item.title}
-                          </div>
-                          <div style={{ fontSize: 11.5, opacity: 0.65, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {[item.listName, item.responsibles.join(", "), item.due ? brDate(item.due.slice(0, 10)) : "Sem prazo"]
-                              .filter(Boolean)
-                              .join(" · ")}
+                <div className="search-dd-group">
+                  {trelloResults.map((item) => {
+                    const idx = rowCounter++;
+                    return (
+                      <button
+                        key={item.externalId}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeIdx}
+                        data-search-row
+                        className={`search-dd-row ${idx === activeIdx ? "is-active" : ""}`}
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={() => openTrelloCard(item)}
+                      >
+                        <div className="search-dd-row-main">
+                          <Thumb src={null} alt={item.title} fallback={<Kanban size={15} />} />
+                          <div className="search-dd-row-text">
+                            <div className="search-dd-row-title">{item.title}</div>
+                            <div className="search-dd-row-sub">
+                              {[item.listName, item.responsibles.join(", "), item.due ? brDate(item.due.slice(0, 10)) : "Sem prazo"]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      {item.externalUrl && <ExternalLink size={13} aria-hidden style={{ opacity: 0.6, flexShrink: 0 }} />}
-                    </button>
-                  ))}
+                        {item.externalUrl && <ExternalLink size={13} aria-hidden style={{ opacity: 0.6, flexShrink: 0 }} />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

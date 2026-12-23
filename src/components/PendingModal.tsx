@@ -109,7 +109,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
                       {r.eventTitle || "Evento"} · devia voltar em {brDate(r.endDate)} ({r.daysLate} dia{r.daysLate === 1 ? "" : "s"} de atraso)
                     </small>
                   </div>
-                  <button type="button" className="btn btn-dark btn-sm" disabled={busy === r.reservationId} onClick={() => confirmReturn(r)}>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy === r.reservationId} onClick={() => confirmReturn(r)}>
                     Confirmar retorno
                   </button>
                 </li>

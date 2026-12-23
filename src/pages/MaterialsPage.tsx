@@ -194,7 +194,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
         </div>
         <div className="toolbar-actions">
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Plus size={18} /> Novo {section.singular}
+            <Plus size={18} /> {section.feminine ? "Nova" : "Novo"} {section.singular}
           </button>
           {hasCategories && (
             <label className="sort-select">
@@ -244,7 +244,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
       {error && <ErrorState message={error} onRetry={retry} title={`Não foi possível carregar ${section.label.toLowerCase()}`} />}
 
       {!items && !error && (
-        <div className="grid">
+        <div className={`grid grid-${prefs.itemSize}`}>
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="card skeleton" />
           ))}
@@ -255,7 +255,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
         <EmptyState
           icon={<Megaphone size={34} />}
           title="Nada cadastrado ainda"
-          text={`Cadastre o primeiro ${section.singular} e adicione as fotos.`}
+          text={`Cadastre ${section.feminine ? "a primeira" : "o primeiro"} ${section.singular} e adicione as fotos.`}
           action={
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               <Plus size={18} /> Cadastrar {section.singular}

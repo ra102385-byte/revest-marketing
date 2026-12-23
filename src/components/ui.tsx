@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, ImageOff, Minus, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { conditionLabel, type Condition } from "../lib";
 import { useBodyScrollLock } from "./scrollLock";
@@ -35,16 +35,73 @@ export function Modal({
   children: ReactNode;
   wide?: boolean | "xl";
 }) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const opener = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      dialog.focus({ preventScroll: true });
+    }
+
+    const isTopModal = () => {
+      if (document.querySelector(".confirm-overlay")) return false;
+      const backdrops = document.querySelectorAll(".modal-backdrop");
+      return backdrops.length > 0 && backdrops[backdrops.length - 1] === backdropRef.current;
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (!isTopModal()) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "Tab" && dialog) {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (!focusables.length) {
+          e.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (opener?.isConnected) opener.focus?.();
+    };
+  }, []);
   useBodyScrollLock();
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide === "xl" ? "modal-xl" : wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={backdropRef} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`modal ${wide === "xl" ? "modal-xl" : wide ? "modal-wide" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <header className="modal-head">
           <div>
             <h2>{title}</h2>
@@ -122,11 +179,16 @@ export function Stat({
  * O badge "+N fotos" fica no canto inferior direito, dentro da própria capa; o texto do card fica em outro bloco, abaixo.
  */
 export function CoverPhoto({ src, count }: { src: string | null; count: number }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   const extra = count - 1;
   return (
     <div className="card-cover">
-      {src ? (
-        <img src={src} alt="" loading="lazy" decoding="async" />
+      {src && !failed ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       ) : (
         <div className="card-cover-empty">
           <ImageOff size={26} strokeWidth={1.5} />

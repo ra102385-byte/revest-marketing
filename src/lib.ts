@@ -98,6 +98,8 @@ export type SectionConfig = {
   /** Nome na aba e nos títulos. */
   label: string;
   singular: string;
+  /** Gênero gramatical de `singular` para concordância ("Nova ferramenta", "a primeira estrutura"). */
+  feminine?: boolean;
   /** Categorias (tipos) da aba; vazio = a aba não tem tipos nem opção de ordenar. */
   categories: MaterialCategory[];
   /** Entrada/saída de quantidade, com histórico e QR Code. */
@@ -135,12 +137,12 @@ export const SECTIONS: SectionConfig[] = [
     nameHint: "Copo descartável 200 ml, guardanapo…", photoHint: "ou escolha várias de uma vez — o item e a embalagem",
   },
   {
-    key: "estruturas", slug: "estruturas", label: "Estruturas", singular: "estrutura", categories: [], movements: false, condition: true, inspections: false, reservations: false,
+    key: "estruturas", slug: "estruturas", label: "Estruturas", singular: "estrutura", feminine: true, categories: [], movements: false, condition: true, inspections: false, reservations: false,
     eyebrow: "Estruturas", headline: ["Bases e varetas,", "cada peça no seu lugar."], intro: "Controle bases de windbanner, varetas e outras estruturas, com fotos e estado de conservação.",
     nameHint: "Base de windbanner, vareta de windbanner…", photoHint: "ou escolha várias de uma vez — peça montada, detalhes",
   },
   {
-    key: "ferramentas", slug: "ferramentas", label: "Ferramentas", singular: "ferramenta", categories: [], movements: false, condition: true, inspections: false, reservations: false,
+    key: "ferramentas", slug: "ferramentas", label: "Ferramentas", singular: "ferramenta", feminine: true, categories: [], movements: false, condition: true, inspections: false, reservations: false,
     eyebrow: "Ferramentas", headline: ["Alicates e furadeiras,", "à mão quando precisar."], intro: "Cadastre as ferramentas com fotos, estado e onde ficam guardadas.",
     nameHint: "Furadeira, alicate, marreta, caixa de ferramentas…", photoHint: "ou escolha várias de uma vez — ferramenta, acessórios, maleta",
   },

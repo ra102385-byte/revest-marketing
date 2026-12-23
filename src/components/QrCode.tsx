@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, Copy, Printer } from "lucide-react";
 import { qrSvgPath } from "../qr";
+import { useToast } from "./toast";
 import { Modal } from "./ui";
 
 export const withdrawUrl = () => `${window.location.origin}/retirada`;
@@ -30,12 +31,12 @@ export function QrPrintSheet() {
   const url = withdrawUrl();
   return (
     <div className="qr-print-sheet" aria-hidden>
-      <h1>Baixa de Materiais</h1>
-      <p className="qr-print-sub">Pegou algum material? Dê baixa pelo celular.</p>
+      <h1>Retirada Rápida</h1>
+      <p className="qr-print-sub">Brindes e Consumíveis — dê baixa pelo celular.</p>
       <QrSvg text={url} className="qr-print-code" />
       <ol className="qr-print-steps">
         <li>1. Aponte a câmera do celular para o QR</li>
-        <li>2. Escolha o material e informe seu nome</li>
+        <li>2. Escolha o brinde ou consumível e informe seu nome</li>
         <li>3. Confirme a quantidade retirada</li>
       </ol>
       <div className="qr-print-foot">GRUPO REVEST — MARKETING</div>
@@ -45,6 +46,7 @@ export function QrPrintSheet() {
 
 /** Modal de QR de baixa acionado pelo menu do usuário. */
 export function QrWithdrawModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
   const [copied, setCopied] = useState(false);
   const url = withdrawUrl();
 
@@ -54,12 +56,12 @@ export function QrWithdrawModal({ onClose }: { onClose: () => void }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      /* sem permissão da área de transferência */
+      toast("Não foi possível copiar o link. Copie manualmente.", "error");
     }
   }
 
   return (
-    <Modal title="QR Code de retirada" subtitle="Cole na parede: quem escanear registra entrada ou saída, sem precisar de login" onClose={onClose}>
+    <Modal title="QR Code de retirada" subtitle="Cole na parede: quem escanear registra entrada ou saída de Brindes e Consumíveis, sem precisar de login" onClose={onClose}>
       <div className="qr-modal">
         <QrSvg text={url} className="qr-big" />
         <code className="qr-url">{url}</code>

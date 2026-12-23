@@ -45,8 +45,8 @@ export function ItemHistory({ entity, id, refreshKey }: { entity: "material" | "
             </>
           ) : (
             <>
-              Sem alterações registradas
-              <small>As alterações feitas a partir desta atualização aparecem aqui.</small>
+              Nenhuma alteração registrada
+              <small>As alterações feitas neste item aparecerão aqui.</small>
             </>
           )}
         </span>

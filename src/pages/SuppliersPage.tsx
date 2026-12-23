@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Building2, Download, LayoutGrid, List, MapPin, MessageCircle, Pencil, Phone, Plus, Search, Star, Tag, Trash2, Upload, User } from "lucide-react";
 import { EmptyState, ErrorState, Field, Modal } from "../components/ui";
+import { useConfirm } from "../components/confirm";
 import { useToast } from "../components/toast";
 import { collator } from "../lib";
 import { loadSuppliers, mergePayload, parsePayload, saveSuppliers, SEED, type Supplier, type SupplierCategory, type SuppliersPayload } from "../suppliers";
@@ -15,10 +16,11 @@ const textOn = (hex: string) => {
 const today = () => new Date().toLocaleDateString("en-CA");
 const queryFromUrl = () => new URLSearchParams(window.location.search).get("q") ?? "";
 
-type Dialog = { kind: "form"; item?: Supplier } | { kind: "delete"; item: Supplier } | { kind: "categories" } | null;
+type Dialog = { kind: "form"; item?: Supplier } | { kind: "categories" } | null;
 
 export function SuppliersPage() {
   const toast = useToast();
+  const ask = useConfirm();
   const [initial] = useState(() => {
     try {
       return { data: loadSuppliers(), error: "" };
@@ -151,7 +153,17 @@ export function SuppliersPage() {
                   {s.phone && <a className="icon-btn" href={`tel:+${digits(s.phone)}`} aria-label={`Ligar para ${s.name}`}><Phone size={17} /></a>}
                   {(s.whatsapp || s.phone) && <a className="icon-btn sup-wa" href={`https://wa.me/${digits(s.whatsapp || s.phone)}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp de ${s.name}`}><MessageCircle size={17} /></a>}
                   <button className="icon-btn sup-edit" aria-label={`Editar ${s.name}`} onClick={() => setDialog({ kind: "form", item: s })}><Pencil size={16} /></button>
-                  <button className="icon-btn" aria-label={`Excluir ${s.name}`} onClick={() => setDialog({ kind: "delete", item: s })}><Trash2 size={16} /></button>
+                  <button
+                    className="icon-btn"
+                    aria-label={`Excluir ${s.name}`}
+                    onClick={async () => {
+                      if (await ask(`Excluir “${s.name}”? Essa ação não pode ser desfeita.`)) {
+                        update(data.suppliers.filter((x) => x.id !== s.id), "Fornecedor excluído");
+                      }
+                    }}
+                  >
+                    <Trash2 size={16} />
+                  </button>
                 </footer>
               </article>
             );
@@ -162,12 +174,6 @@ export function SuppliersPage() {
       {dialog?.kind === "form" && (
         <SupplierForm item={dialog.item} categories={data.supplierCategories} onClose={() => setDialog(null)}
           onSave={(s) => update(dialog.item ? data.suppliers.map((x) => (x.id === s.id ? s : x)) : [...data.suppliers, s], "Fornecedor salvo") && setDialog(null)} />
-      )}
-      {dialog?.kind === "delete" && (
-        <Modal title="Excluir fornecedor" onClose={() => setDialog(null)}>
-          <p>Excluir “{dialog.item.name}”? Essa ação não pode ser desfeita.</p>
-          <button className="btn btn-dark" onClick={() => update(data.suppliers.filter((x) => x.id !== dialog.item.id), "Fornecedor excluído") && setDialog(null)}>Excluir fornecedor</button>
-        </Modal>
       )}
       {dialog?.kind === "categories" && (
         <Modal title="Categorias" subtitle="Categorias em uso não podem ser excluídas" onClose={() => setDialog(null)}>

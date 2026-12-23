@@ -3,6 +3,7 @@ import { Bell, Kanban, Settings, User, Users, X } from "lucide-react";
 import { api, type ActivityType } from "../api";
 import { useAuth } from "../auth";
 import { usePreferences } from "../preferences";
+import { useConfirm } from "./confirm";
 import { DEFAULT_TRELLO_CONFIG, type TrelloSyncConfig } from "../trello";
 import { useBodyScrollLock } from "./scrollLock";
 import { NotificationsTab } from "./settings/NotificationsTab";
@@ -82,28 +83,46 @@ function saveTrelloCache(payload: TrelloSyncCachePayload) {
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { isAdmin } = useAuth();
   const { previewTheme } = usePreferences();
+  const ask = useConfirm();
   const [tab, setTab] = useState<TabKey>("prefs");
   const [visited, setVisited] = useState<Set<TabKey>>(new Set(["prefs"]));
   const [busy, setBusy] = useState(false);
   const [types, setTypes] = useState<ActivityType[]>([]);
   const [trelloConfig, setTrelloConfig] = useState<TrelloSyncConfig>(() => loadTrelloConfig());
   const [trelloSavedAt, setTrelloSavedAt] = useState<string | null>(null);
+  const [trelloDirty, setTrelloDirty] = useState(false);
   const prefsRef = useRef<TabHandle>(null);
   const notifRef = useRef<TabHandle>(null);
   useBodyScrollLock();
 
-  // Fechar/cancelar sem salvar: a prévia de tema volta ao valor salvo deste usuário.
-  const close = useCallback(() => {
+  const hasUnsaved = useCallback(
+    () => !!prefsRef.current?.isDirty?.() || !!notifRef.current?.isDirty?.() || trelloDirty,
+    [trelloDirty],
+  );
+
+  // Fechar/cancelar sem salvar: confirma se houver alterações não salvas e volta a prévia do tema ao valor salvo.
+  const close = useCallback(async () => {
+    if (hasUnsaved()) {
+      const discard = await ask("Há alterações não salvas nas configurações. Deseja descartá-las?", {
+        confirmLabel: "Descartar",
+        danger: true,
+      });
+      if (!discard) return;
+    }
     previewTheme(null);
     onClose();
-  }, [onClose, previewTheme]);
+  }, [ask, hasUnsaved, onClose, previewTheme]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".confirm-overlay")) close();
+      if (e.key === "Escape" && !document.querySelector(".confirm-overlay") && !document.querySelector(".modal-backdrop")) {
+        e.preventDefault();
+        e.stopPropagation();
+        void close();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [close]);
 
   useEffect(() => {
@@ -127,6 +146,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const handleTrelloChange = useCallback((next: TrelloSyncConfig) => {
     setTrelloConfig(next);
     setTrelloSavedAt(null);
+    setTrelloDirty(true);
   }, []);
 
   const syncTrelloNow = useCallback(async () => {
@@ -174,6 +194,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       }
 
       setTrelloSavedAt(new Date().toLocaleTimeString("pt-BR"));
+      setTrelloDirty(false);
       return data.totalEligible ?? 0;
     } finally {
       setBusy(false);
@@ -184,6 +205,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     if (tab === "trello") {
       saveTrelloConfig(trelloConfig);
       setTrelloSavedAt(new Date().toLocaleTimeString("pt-BR"));
+      setTrelloDirty(false);
       return;
     }
     const ok = await (tab === "prefs" ? prefsRef.current?.save() : notifRef.current?.save());

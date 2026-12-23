@@ -137,7 +137,7 @@ export function FleetPage({ initialId }: { initialId?: number }) {
       {error && <ErrorState message={error} onRetry={retry} title="Não foi possível carregar as plotagens" />}
 
       {!vehicles && !error && (
-        <div className="grid">
+        <div className={`grid grid-${prefs.itemSize}`}>
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="card skeleton" />
           ))}

@@ -820,8 +820,17 @@ export function CalendarPage() {
                 return (
                   <div
                     key={day}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${brDate(day)} — ${list.length} atividade${list.length === 1 ? "" : "s"}`}
                     className={`cal-cell ${inMonth ? "" : "is-out"} ${day === today ? "is-today" : ""}`}
                     onClick={() => setDayModal(day)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        setDayModal(day);
+                      }
+                    }}
                   >
                     <span className="cal-daynum">{Number(day.slice(8))}</span>
                     {shown.map((a) => pill(a, day))}

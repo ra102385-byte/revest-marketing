@@ -40,7 +40,7 @@ export function LoginPage({ needsSetup, onLogin }: { needsSetup: boolean; onLogi
           ))}
         </div>
         <h1>Grupo Revest</h1>
-        <p className="muted">{needsSetup ? "Primeiro acesso: crie o usuário administrador." : "Entre com seu usuário e senha."}</p>
+        <p className="muted">{needsSetup ? "Primeiro acesso: crie sua conta de administrador." : "Acesse com seu usuário e senha."}</p>
 
         {needsSetup && (
           <label className="login-field">
@@ -77,7 +77,7 @@ export function LoginPage({ needsSetup, onLogin }: { needsSetup: boolean; onLogi
         </label>
         {error && <p className="form-error">{error}</p>}
         <button className="btn btn-primary login-btn" disabled={busy}>
-          {busy ? "Entrando…" : needsSetup ? "Criar acesso e entrar" : "Entrar"}
+          {busy ? "Entrando…" : needsSetup ? "Criar conta e entrar" : "Entrar"}
         </button>
       </form>
     </div>

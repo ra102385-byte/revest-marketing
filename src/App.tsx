@@ -325,6 +325,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const [help, setHelp] = useState(false);
   const { prefs } = usePreferences();
   const [searching, setSearching] = useState(false);
+  const searchBtnRef = useRef<HTMLButtonElement>(null);
 
   // Atalho "/" abre a busca (a menos que a pessoa esteja digitando em algum campo).
   useEffect(() => {
@@ -432,7 +433,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
           {tab("/fornecedores", inSuppliers, <Building2 size={17} />, "Fornecedores", "tab-suppliers")}
         </nav>
         <div className="topbar-right">
-          <button type="button" className="global-search" onClick={() => setSearching(true)} aria-label="Buscar no sistema (atalho: barra /)">
+          <button ref={searchBtnRef} type="button" className="global-search" onClick={() => setSearching(true)} aria-label="Buscar no sistema (atalho: barra /)">
             <Search size={16} aria-hidden />
             <span className="global-search-text">Buscar no sistema…</span>
             <kbd aria-hidden>/</kbd>
@@ -455,7 +456,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
       {help && <HelpModal onClose={() => setHelp(false)} />}
       {history && <HistoryModal onClose={() => setHistory(false)} />}
       {qrOpen && <QrWithdrawModal onClose={() => setQrOpen(false)} />}
-      {searching && <SearchModal onClose={() => setSearching(false)} />}
+      {searching && <SearchModal anchorRef={searchBtnRef} onClose={() => setSearching(false)} />}
       {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </div>
   );

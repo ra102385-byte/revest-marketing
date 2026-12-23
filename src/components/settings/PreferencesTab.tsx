@@ -30,6 +30,11 @@ export function PreferencesTab({ ref, onBusy }: TabProps) {
 
   useImperativeHandle(ref, () => ({
     restore,
+    isDirty: () =>
+      theme !== prefs.theme ||
+      layout !== prefs.tabsLayout ||
+      size !== prefs.itemSize ||
+      autoFill !== prefs.autoFillName,
     async save() {
       onBusy(true);
       try {

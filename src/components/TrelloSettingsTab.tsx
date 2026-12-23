@@ -64,7 +64,7 @@ export function TrelloSettingsTab({
         <div className="st-card-head">
           <div>
             <h3 className="st-h">Trello — Revest Mkt</h3>
-            <p className="st-hint">Credenciais ficam nas variáveis de ambiente da Netlify (nunca no front).</p>
+            <p className="st-hint">As credenciais ficam protegidas nas configurações do servidor.</p>
           </div>
           <button type="button" className="st-add-btn" onClick={handleSync} disabled={syncing}>
             <RefreshCw size={15} /> {syncing ? "Sincronizando..." : "Sincronizar agora"}
@@ -88,7 +88,7 @@ export function TrelloSettingsTab({
             checked={cfg.onlyWithDue}
             onChange={(e) => onChange({ ...cfg, onlyWithDue: e.target.checked })}
           />
-          <span>Sincronizar apenas cartões com data de entrega (due)</span>
+          <span>Sincronizar apenas cartões com data de entrega</span>
         </label>
 
         {cfg.lastSyncedAt && (
@@ -117,7 +117,7 @@ export function TrelloSettingsTab({
       </section>
 
       <section className="st-card">
-        <h3 className="st-h">Mapear listas de fluxo → Tipo de atividade</h3>
+        <h3 className="st-h">Associar listas do Trello a tipos de atividade</h3>
         <div className="st-grid">
           {["Planejamentos", "Reuniões", "Recorrente", "2027"].map((listName) => (
             <label key={listName} className="st-field">

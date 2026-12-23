@@ -60,7 +60,7 @@ export function MaterialForm({
 
   return (
     <Modal
-      title={material ? `Editar ${section.singular}` : `Novo ${section.singular}`}
+      title={material ? `Editar ${section.singular}` : `${section.feminine ? "Nova" : "Novo"} ${section.singular}`}
       subtitle={section.label}
       onClose={saving ? () => {} : onClose}
       wide={!material}

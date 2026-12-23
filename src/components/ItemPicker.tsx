@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown, Package, Search } from "lucide-react";
 import type { PublicItem } from "../api";
 import { collator, materialPhotoUrl, sectionByKey } from "../lib";
@@ -38,22 +38,54 @@ export function ItemPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(-1);
   const root = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const selected = items?.find((i) => i.id === value);
+
+  useEffect(() => {
+    setActiveIdx(-1);
+  }, [query, open]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
+
+  const handlePanelKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>(".picker-row:not(:disabled)") ?? []);
+    if (!rows.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = (activeIdx + 1) % rows.length;
+      setActiveIdx(next);
+      rows[next]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = (activeIdx - 1 + rows.length) % rows.length;
+      setActiveIdx(next);
+      rows[next]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && activeIdx >= 0 && rows[activeIdx]) {
+      e.preventDefault();
+      rows[activeIdx].click();
+    }
+  };
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -80,43 +112,48 @@ export function ItemPicker({
       </button>
 
       {open && (
-        <div className="picker-panel">
+        <div className="picker-panel" onKeyDown={handlePanelKeyDown}>
           <div className="search search-sm">
             <Search size={17} />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar item…" autoFocus />
           </div>
-          <div className="picker-list" role="listbox">
+          <div className="picker-list" role="listbox" ref={listRef}>
             {grouped.length === 0 && <p className="muted picker-empty">Nenhum item encontrado.</p>}
-            {grouped.map(([key, list]) => (
-              <div key={key} className="picker-group">
-                <div className="picker-group-label">{sectionByKey(key).label}</div>
-                {list.map((i) => {
-                  const blocked = (disableEmpty && (i.available ?? i.quantity) < 1) || !!excludeIds?.includes(i.id);
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={i.id === value}
-                      key={i.id}
-                      className={`picker-row ${i.id === value ? "is-selected" : ""}`}
-                      disabled={blocked}
-                      onClick={() => {
-                        onChange(i.id);
-                        setOpen(false);
-                        setQuery("");
-                      }}
-                    >
-                      <ItemThumb item={i} />
-                      <span className="picker-row-name">{i.name}</span>
-                      <span className="picker-row-qty">
-                        <b>{i.available ?? i.quantity}</b>
-                        <small>{disableEmpty && (i.available ?? i.quantity) < 1 ? "sem saldo" : "un disp."}</small>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+            {(() => {
+              let rowCounter = 0;
+              return grouped.map(([key, list]) => (
+                <div key={key} className="picker-group">
+                  <div className="picker-group-label">{sectionByKey(key).label}</div>
+                  {list.map((i) => {
+                    const blocked = (disableEmpty && (i.available ?? i.quantity) < 1) || !!excludeIds?.includes(i.id);
+                    const idx = blocked ? -1 : rowCounter++;
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={i.id === value}
+                        key={i.id}
+                        className={`picker-row ${i.id === value ? "is-selected" : ""} ${idx !== -1 && idx === activeIdx ? "is-active" : ""}`}
+                        disabled={blocked}
+                        onMouseEnter={() => idx !== -1 && setActiveIdx(idx)}
+                        onClick={() => {
+                          onChange(i.id);
+                          setOpen(false);
+                          setQuery("");
+                        }}
+                      >
+                        <ItemThumb item={i} />
+                        <span className="picker-row-name">{i.name}</span>
+                        <span className="picker-row-qty">
+                          <b>{i.available ?? i.quantity}</b>
+                          <small>{disableEmpty && (i.available ?? i.quantity) < 1 ? "sem saldo" : "un disp."}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ));
+            })()}
           </div>
         </div>
       )}

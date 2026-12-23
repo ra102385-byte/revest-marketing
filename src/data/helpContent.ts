@@ -12,7 +12,7 @@ export const quickGuides: { title: string; steps: string[] }[] = [
     title: "Controle de Materiais",
     steps: [
       "No Calendário, clique em “Controle de Materiais” para acompanhar os materiais.",
-      "Para reservar, abra o dia e use o botão “Reservar material” da atividade.",
+      "Para reservar, abra o dia desejado e clique em “Reservar material” na atividade.",
       "Se mudar as datas de uma atividade, salve antes de reservar o material.",
       "Confira em “Pendências” o que ainda precisa de atenção.",
     ],
@@ -23,13 +23,13 @@ export const quickGuides: { title: string; steps: string[] }[] = [
       "No formulário, preencha a primeira data e o campo “Até” para criar uma atividade de vários dias.",
       "Ao concluir uma atividade sem repetição, todos os dias do intervalo são concluídos juntos.",
       "“Atrasadas” reúne as atividades sem repetição, do último ano, com prazo vencido e não concluídas.",
-      "Na lista, clique em “Concluir” ou abra a atividade para editar o prazo.",
+      "Na lista, marque o círculo de conclusão ou abra a atividade para editar o prazo.",
     ],
   },
   {
     title: "Atalhos e Busca Global",
     steps: [
-      "Pressione a tecla / (fora de campos de texto) ou clique na lupa no topo para buscar no sistema.",
+      "Pressione a tecla / (fora de campos de texto) ou clique na lupa no topo para buscar no sistema, usando as setas para navegar.",
       "Escolha um resultado para abri-lo.",
       "Pressione Esc para fechar os menus, os filtros e as janelas.",
       "Nos menus do topo, use as setas para cima e para baixo para navegar.",

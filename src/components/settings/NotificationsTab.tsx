@@ -46,7 +46,7 @@ function GmailLogo({ size = 20 }: { size?: number }) {
 type Full = NotificationSettings;
 type ProviderTab = "whatsapp" | "email";
 const userToken = (id: number) => `user:${id}`;
-const sourceLabel = (s: SecretSource) => (s === "db" ? "salvo no sistema" : s === "env" ? "vem da variável de ambiente" : "não configurado");
+const sourceLabel = (s: SecretSource) => (s === "db" ? "salvo no sistema" : s === "env" ? "configurado no servidor" : "não configurado");
 
 /** Notificações (global, só administrador): canais, destinatários, conteúdo do resumo e provedores. */
 export function NotificationsTab({ ref, onBusy }: TabProps) {
@@ -77,6 +77,10 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
   useEffect(load, []);
 
   useImperativeHandle(ref, () => ({
+    isDirty: () =>
+      !!draft &&
+      !!saved &&
+      (JSON.stringify(draft) !== JSON.stringify(saved) || !!token.trim() || !!apiKey.trim() || !!smtpPass.trim()),
     async save() {
       if (!draft) return false;
       onBusy(true);
@@ -174,11 +178,11 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
           <div className="st-switches">
             <label className="st-switch-row st-switch-compact">
               <input type="checkbox" className="st-switch" checked={draft.whatsappEnabled} onChange={(e) => set("whatsappEnabled", e.target.checked)} />
-              <b>WhatsApp — Meta Cloud API</b>
+              <b>WhatsApp (oficial)</b>
             </label>
             <label className="st-switch-row st-switch-compact">
               <input type="checkbox" className="st-switch" checked={draft.emailEnabled} onChange={(e) => set("emailEnabled", e.target.checked)} />
-              <b>E-mail — Resend / SMTP</b>
+              <b>E-mail</b>
             </label>
           </div>
           <label className="st-field">
@@ -229,7 +233,7 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
                 </span>
                 <label className={`st-check-inline ${hasPhone ? "" : "is-off"}`}>
                   <input type="checkbox" disabled={!hasPhone} checked={hasPhone && draft.whatsappRecipients.includes(t)} onChange={(e) => toggleRecipient("whatsappRecipients", t, e.target.checked)} />
-                  {hasPhone ? "Wpp" : "Wpp (desabilitado)"}
+                  {hasPhone ? "WhatsApp" : "WhatsApp (desabilitado)"}
                   {!hasPhone && <small>sem telefone</small>}
                 </label>
                 <label className={`st-check-inline ${hasMail ? "" : "is-off"}`}>
@@ -312,7 +316,7 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
           <ChevronDown size={16} className={`st-acc-chev ${open ? "is-open" : ""}`} aria-hidden />
           <span className="st-acc-text">
             <b>
-              Configurações técnicas dos provedores (WhatsApp e E-mail){configured ? " — configurado" : " — pendente"}
+              Configurações de envio (WhatsApp e E-mail){configured ? " — configurado" : " — pendente"}
               <i className={`st-dot ${configured ? "is-ok" : "is-warn"}`} aria-hidden />
             </b>
             <small>Clique para alternar entre WhatsApp e E-mail, editar credenciais ou enviar teste</small>
@@ -334,7 +338,7 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
                 </span>
                 <span className="notif-subtab-body">
                   <span className="notif-subtab-name">WhatsApp</span>
-                  <span className="notif-subtab-sub">Meta Cloud API</span>
+                  <span className="notif-subtab-sub">Envio oficial</span>
                 </span>
                 <span className={`notif-state ${whatsappConfigured ? "is-ok" : "is-warn"}`}>
                   <i className="st-dot" aria-hidden />
@@ -353,7 +357,7 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
                 </span>
                 <span className="notif-subtab-body">
                   <span className="notif-subtab-name">E-mail</span>
-                  <span className="notif-subtab-sub">Gmail / SMTP / Resend</span>
+                  <span className="notif-subtab-sub">Envio por e-mail</span>
                 </span>
                 <span className={`notif-state ${emailConfigured ? "is-ok" : "is-warn"}`}>
                   <i className="st-dot" aria-hidden />
@@ -414,34 +418,34 @@ function WhatsappBlock({ draft, set, saved, token, setToken }: BlockProps & { to
   return (
     <div className="notif-panel">
       <div className="notif-card">
-        <h4 className="st-h4">Produção — WhatsApp (Meta Cloud API)</h4>
+        <h4 className="st-h4">Configuração de envio — WhatsApp</h4>
         <div className="st-grid">
           <label className="st-field">
-            <span>Phone Number ID</span>
+            <span>ID do número (WhatsApp)</span>
             <input className="input" value={draft.whatsappPhoneNumberId} onChange={(e) => set("whatsappPhoneNumberId", e.target.value)} inputMode="numeric" />
           </label>
           <label className="st-field">
-            <span>Template Name</span>
+            <span>Nome do modelo (template)</span>
             <input className="input" value={draft.whatsappTemplateName} onChange={(e) => set("whatsappTemplateName", e.target.value)} placeholder="resumo_pendencias_semanal" />
           </label>
-          <SecretField label="Access Token" value={token} onChange={setToken} has={saved.hasToken} source={saved.tokenSource} hint="Sem token salvo (nem WHATSAPP_ACCESS_TOKEN)." />
+          <SecretField label="Token de acesso" value={token} onChange={setToken} has={saved.hasToken} source={saved.tokenSource} hint="Nenhum token salvo ou configurado no servidor." />
         </div>
-        <p className="st-hint">O template deve ter uma variável no corpo ({"{{1}}"}); o resumo é limitado a 1.024 caracteres (com “e mais X” quando exceder).</p>
+        <p className="st-hint">O modelo deve ter uma variável no corpo ({"{{1}}"}); o resumo é limitado a 1.024 caracteres (com “e mais X” quando exceder).</p>
       </div>
 
       <div className="notif-card notif-card--sandbox">
-        <h5 className="st-h5">Teste / Sandbox — não altera a produção</h5>
+        <h5 className="st-h5">Envio de teste — não altera as configurações salvas</h5>
         <div className="st-grid">
           <label className="st-field">
-            <span>Phone Number ID de teste</span>
-            <input className="input" value={t.phoneNumberId} onChange={(e) => setT({ ...t, phoneNumberId: e.target.value })} placeholder="Vazio = usa o de produção" />
+            <span>ID do número de teste</span>
+            <input className="input" value={t.phoneNumberId} onChange={(e) => setT({ ...t, phoneNumberId: e.target.value })} placeholder="Vazio = usa o salvo" />
           </label>
           <label className="st-field">
-            <span>Template Name de teste</span>
+            <span>Nome do modelo de teste</span>
             <input className="input" value={t.templateName} onChange={(e) => setT({ ...t, templateName: e.target.value })} />
           </label>
           <label className="st-field">
-            <span>Access Token temporário (opcional)</span>
+            <span>Token de acesso temporário (opcional)</span>
             <input className="input" type="password" autoComplete="new-password" value={t.accessToken} onChange={(e) => setT({ ...t, accessToken: e.target.value })} placeholder="Vazio = usa o salvo" />
           </label>
           <label className="st-field">
@@ -498,7 +502,7 @@ function EmailBlock({ draft, set, saved, apiKey, setApiKey, smtpPass, setSmtpPas
   return (
     <div className="notif-panel">
       <div className="notif-card">
-        <h4 className="st-h4">Produção — E-mail (Resend / SMTP)</h4>
+        <h4 className="st-h4">Configuração de envio — E-mail</h4>
         <div className="st-grid">
           <label className="st-field">
             <span>Provedor</span>
@@ -508,15 +512,15 @@ function EmailBlock({ draft, set, saved, apiKey, setApiKey, smtpPass, setSmtpPas
             </select>
           </label>
           <label className="st-field">
-            <span>Remetente (From)</span>
+            <span>Remetente</span>
             <input className="input" value={draft.emailFrom} onChange={(e) => set("emailFrom", e.target.value)} placeholder="Grupo Revest <alertas@seudominio.com>" />
           </label>
           {draft.emailProvider === "resend" ? (
-            <SecretField label="API Key" value={apiKey} onChange={setApiKey} has={saved.hasEmailApiKey} source={saved.emailApiKeySource} hint="Sem chave salva (nem RESEND_API_KEY)." />
+            <SecretField label="Chave da API" value={apiKey} onChange={setApiKey} has={saved.hasEmailApiKey} source={saved.emailApiKeySource} hint="Nenhuma chave salva ou configurada no servidor." />
           ) : (
             <>
               <label className="st-field">
-                <span>Host</span>
+                <span>Servidor (host)</span>
                 <input className="input" value={draft.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.gmail.com" />
               </label>
               <label className="st-field">
@@ -525,20 +529,20 @@ function EmailBlock({ draft, set, saved, apiKey, setApiKey, smtpPass, setSmtpPas
               </label>
               <label className="st-check st-check-field">
                 <input type="checkbox" checked={draft.smtpSecure} onChange={(e) => set("smtpSecure", e.target.checked)} />
-                TLS/SSL (porta 465)
+                Conexão segura TLS/SSL (porta 465)
               </label>
               <label className="st-field">
                 <span>Usuário</span>
                 <input className="input" value={draft.smtpUser} onChange={(e) => set("smtpUser", e.target.value)} autoComplete="off" />
               </label>
-              <SecretField label="Senha / Senha de App" value={smtpPass} onChange={setSmtpPass} has={saved.hasSmtpPass} source={saved.smtpPassSource} hint="Sem senha salva (nem SMTP_PASS)." />
+              <SecretField label="Senha / Senha de App" value={smtpPass} onChange={setSmtpPass} has={saved.hasSmtpPass} source={saved.smtpPassSource} hint="Nenhuma senha salva ou configurada no servidor." />
             </>
           )}
         </div>
       </div>
 
       <div className="notif-card notif-card--sandbox">
-        <h5 className="st-h5">Teste de e-mail — não altera a produção</h5>
+        <h5 className="st-h5">Envio de teste — não altera as configurações salvas</h5>
         <div className="st-extra">
           <input className="input" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="E-mail para teste" aria-label="E-mail para teste" />
           <button type="button" className="btn btn-dark btn-sm" onClick={send} disabled={busy || !to.trim()}>
