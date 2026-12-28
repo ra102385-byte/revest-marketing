@@ -1,56 +1,47 @@
-# Grupo Revest — Marketing, estoque e calendário
+# Controle de Frota dentro do plotagem-frota-final (página `/frota`)
 
-Controle do estado da plotagem (adesivação) dos veículos da frota. Cada veículo tem um histórico de **vistorias**. Cada vistoria registra o estado da plotagem (ótimo, bom, regular, danificado ou sem plotagem), a data, o responsável, observações e **várias fotos** (frente, laterais, traseira, teto, detalhes).
+Este pacote traz **apenas os arquivos novos e alterados**. Extraia por cima da raiz do projeto
+(faça um commit antes, para revisar o `git diff`). O `README.md` do projeto, se existir, será substituído por este.
 
-## Funcionalidades
+- Alterados: `db/schema.ts`, `netlify/server/index.ts`, `netlify/server/auth.ts`, `netlify.toml`
+- Novos: `netlify/server/fleet.ts`, `frota.html`, `vite.frota.config.ts`, `src/frota/*`, a migration
 
-- **Login**: todo o sistema (menos a página de retirada por QR Code) exige usuário e senha. O usuário padrão **admin** (senha **123456**) já vem cadastrado pela migração `20261204150000_seed_default_admin` (e, com o banco vazio, o sistema também o cria sozinho) — troque assim que entrar: em Usuários, crie o seu e remova o admin (ou defina `ADMIN_USER`/`ADMIN_PASSWORD` antes do primeiro acesso). Em **Usuários** (canto superior direito) é possível adicionar e remover quem tem acesso.
-- **Abas** (ordem alfabética): Brindes, Comunicação visual, Consumíveis, Estruturas, Ferramentas, Materiais de MKT e Plotagens; e, separada, **Calendário**.
-- **Plotagens**: painel da frota, vistorias com fotos e histórico por veículo.
-- **Vistorias em Comunicação visual**: lonas e painéis rodoviários ficam expostos como a plotagem, então cada item tem histórico de vistorias (estado ótimo/bom/regular/danificado, data, responsável, observações e várias fotos). O estado atual do item é o da vistoria mais recente; a lista mostra o estado, há quanto tempo foi a última vistoria, alerta de atraso (+30 dias) e filtros por estado, "Sem vistoria" e "Vistoria +30 dias".
-- **Inventário** (Brindes, Comunicação visual, Consumíveis, Estruturas, Ferramentas, Materiais de MKT): cadastro com fotos, local, quantidade e observações. Só *Materiais de MKT* e *Comunicação visual* (Lona / Painel rodoviário) têm tipos e opção de ordenar; as demais abas ordenam por nome (A–Z). Estado de conservação só existe onde faz sentido (não em Brindes e Consumíveis).
-- **Entrada/saída de estoque** (Brindes, Consumíveis e Materiais de MKT): saldo atual, registro de entradas e saídas com responsável e observação, e histórico completo na página do item.
-- **QR Code de retirada**: fica sempre no topo da interface. Clique para ampliar, copiar o link ou **imprimir** (folha pronta para colar na parede). Ele abre `/retirada`, página pública (sem login) em que a pessoa informa nome, item, quantidade e entrada/saída.
-- **Calendário**: visão em grade ou lista, tipos de atividade com cor (criar, editar, ocultar/mostrar na lateral), filtros por loja e responsável, busca, atividades concluídas riscadas, atividades de vários dias, repetição anual (aniversários de cidades) e impressão.
-- **Histórico** (topo): quem criou, editou ou excluiu cada atividade/tipo do calendário, mais recentes primeiro, com filtro por usuário.
-- **Aniversários de cidades**: botão no calendário. *Carregar aniversários* cadastra as cidades já incluídas (`netlify/server/birthdays.ts`); *Importar lista* aceita linhas `Cidade;UF;DD/MM` para completar os municípios do PR e SP.
+Não há dependências novas, variáveis novas nem Supabase. O CSS já vem compilado (`src/frota/frota.css`).
 
-## Tecnologias
+## 1. Migration
+`netlify/database/migrations/20261224000000_fleet/migration.sql` cria `fleet_vehicle_state`, `fleet_drivers`,
+`fleet_trips` e o índice único parcial. Ela não altera tabelas existentes.
 
-- **Frontend:** React 19 + Vite + TypeScript, CSS próprio, ícones `lucide-react`
-- **API:** Hono rodando em um Netlify Server (`netlify/server/index.ts`, rotas `/api/*`)
-- **Dados:** Netlify Database (Postgres) com Drizzle ORM (`db/schema.ts`)
-- **Fotos:** Netlify Blobs (store `wrap-photos`; chaves `inspections/…` e `materials/…`) + Netlify Image CDN
+**Recomendado:** o SQL foi gerado sem o histórico de snapshots do seu projeto. Para o `drizzle-kit` não
+tentar criar as tabelas de novo no futuro, apague essa pasta e gere a migration no seu repositório:
 
-## Rodando localmente
+    rm -r netlify/database/migrations/20261224000000_fleet
+    npx drizzle-kit generate --name fleet
 
-Requer Node.js 24+ e Netlify CLI.
+Confira que o SQL gerado só mexe em tabelas `fleet_`. Se aparecer outra coisa, há diferença anterior
+entre o schema e as migrations: não publique sem revisar.
 
-```bash
-npm install
-netlify dev --port 8889
-```
+## 2. Teste local
+    npm install
+    npm run dev                          # porta 5173
+    netlify database migrations apply    # em outro terminal, com o banco local ligado
 
-Abra http://localhost:8889. O `netlify dev` emula o servidor, o banco, o Blobs e o Image CDN.
+Abra <http://localhost:5173/frota.html>. Se `/api` não responder na 5173 (projeto sem `@netlify/vite-plugin`),
+use `npx netlify dev` e abra a porta 8889. Os comandos `netlify database` exigem Netlify CLI 26 ou mais novo.
 
-## Banco de dados
+## 3. Deploy
+Faça o push. O build agora roda também `vite build --config vite.frota.config.ts`, e o Netlify aplica a
+migration no deploy. A página fica em `/frota`. Teste antes em um Deploy Preview.
 
-Tabelas: `vehicles`, `inspections`, `photos` (plotagens); `material_inspections`, `material_inspection_photos` (vistorias de Comunicação visual); `materials` (todas as abas de inventário, coluna `section`), `material_photos`, `stock_movements`; `users`, `app_settings` (login); `activity_types`, `activities`, `audit_log` (calendário).
+## 4. Primeiro uso
+1. Na aba Admin, entre com o mesmo usuário admin do app de plotagens (se ainda for `admin` / `123456`, troque).
+2. Ajuste o **KM atual** de cada veículo e cadastre os motoristas.
+3. Unidades vêm de `vehicles.unit`: nomes escritos de formas diferentes viram unidades diferentes.
 
-Após mudar `db/schema.ts`, gere uma migração:
-
-```bash
-npx drizzle-kit generate --name <descricao_da_mudanca>
-```
-
-As migrações ficam em `netlify/database/migrations/` e são aplicadas automaticamente pela Netlify no deploy.
-
-## Próximos passos sugeridos
-
-- Comparação lado a lado de fotos entre vistorias
-- Exportação de relatório (PDF/CSV) da frota
-
-## Segurança
-
-- Senhas são guardadas com hash `scrypt`; a sessão é um cookie assinado (HttpOnly) válido por 30 dias. O segredo de assinatura é gerado automaticamente e guardado no banco; se preferir, defina a variável de ambiente `SESSION_SECRET`.
-- As **fotos** continuam com URL direta (`/api/photos/:id`) porque o Netlify Image CDN as busca sem cookie. Os dados em si (cadastros, calendário, histórico) exigem login.
+## Como funciona
+- **Atualização:** consulta a cada 8 s com a aba visível. O Netlify DB é Postgres próprio (não Supabase),
+  então polling é o caminho mais simples. Uma tela deixada aberta mantém o banco ligado, o que pode pesar no custo.
+- **Acesso:** quem tiver o link vê, retira, devolve e edita, sem login. Excluir, exportar e motoristas exigem Admin no servidor.
+- **Histórico:** edições, exclusões e ajustes de KM vão para o `audit_log` do veículo.
+- **Veículos:** o cadastro usa as rotas que já existiam (`/api/vehicles`), que continuam aceitando editores no app de plotagens.
+- **Exclusões:** veículo com viagens não pode ser excluído. Excluir uma viagem não volta o KM atual.

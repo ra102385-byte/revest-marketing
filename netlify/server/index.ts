@@ -1,15 +1,14 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { getStore } from "@netlify/blobs";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.ts";
-import { activities, auditLog, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehiclePhotos, vehicles } from "../../db/schema.ts";
+import { activities, auditLog, fleetTrips, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehiclePhotos, vehicles } from "../../db/schema.ts";
 import { authMiddleware, authRoutes, currentUser, str, type Env } from "./auth.ts";
 import { calendarRoutes, type EventLinks } from "./calendar.ts";
 import { auditMiddleware } from "./audit.ts";
+import { fleetRoutes } from "./fleet.ts";
 import { preferencesRoutes } from "./preferences.ts";
 import { notificationRoutes } from "./notifications.ts";
-import { trelloRoutes } from "./trello.ts";
 
 const CONDITIONS = ["otimo", "bom", "regular", "danificado", "sem_plotagem"] as const;
 const ANGLES = ["frente", "traseira", "lateral_esquerda", "lateral_direita", "teto", "detalhe", "outro"] as const;
@@ -35,89 +34,16 @@ const LINK_SECTIONS = Object.keys(SECTIONS).filter((k) => SECTIONS[k].movements)
 const QR_SECTIONS = LINK_SECTIONS.filter((k) => !SECTIONS[k].reservations);
 const MATERIAL_CONDITIONS = ["otimo", "bom", "regular", "danificado"] as const;
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/avif"]);
-
-function isAllowedImageFile(file: File, bytes: Uint8Array) {
-  const type = (file.type || "").toLowerCase();
-  if (!ALLOWED_IMAGE_TYPES.has(type)) return false;
-  if (bytes.length < 12) return false;
-  // Bloqueia conteúdo SVG/HTML mesmo se o MIME vier mascarado.
-  const head = new TextDecoder("latin1").decode(bytes.slice(0, 64)).trimStart().toLowerCase();
-  if (head.startsWith("<svg") || head.startsWith("<?xml") || head.startsWith("<!doctype html") || head.startsWith("<html")) return false;
-  return true;
-}
-
-const photoHeaders = (contentType: string) => ({
-  "Content-Type": ALLOWED_IMAGE_TYPES.has(contentType.toLowerCase()) ? contentType : "application/octet-stream",
-  "Cache-Control": "public, max-age=31536000, immutable",
-  "X-Content-Type-Options": "nosniff",
-  "Content-Security-Policy": "default-src 'none'; sandbox",
-});
-
-async function deleteBlobs(keys: string[]) {
-  if (!keys.length) return;
-  const results = await Promise.allSettled(keys.map((k) => photoStore.delete(k)));
-  for (let i = 0; i < results.length; i++) {
-    if (results[i].status === "rejected") console.error("Falha ao remover blob:", keys[i], (results[i] as PromiseRejectedResult).reason);
-  }
-}
-
-async function storeBlobAndInsert<T>(blobKey: string, data: ArrayBuffer, insertFn: () => Promise<T>): Promise<T> {
-  await photoStore.set(blobKey, data);
-  try {
-    return await insertFn();
-  } catch (err) {
-    await photoStore.delete(blobKey).catch((e) => console.error("Falha ao limpar blob órfão:", blobKey, e));
-    throw err;
-  }
-}
-
-function parseInspectedAt(raw: unknown): Date | null {
-  if (raw === undefined || raw === null || raw === "") return new Date();
-  const date = new Date(String(raw));
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/* Rate limit simples em memória para a rota pública de QR Code (com poda de expirados). */
-const qrHits = new Map<string, { n: number; resetAt: number }>();
-const QR_LIMIT = 30;
-const QR_WINDOW_MS = 10 * 60_000;
-function checkQrRate(ip: string) {
-  const now = Date.now();
-  if (qrHits.size > 500) for (const [k, v] of qrHits) if (v.resetAt <= now) qrHits.delete(k);
-  const cur = qrHits.get(ip);
-  if (!cur || cur.resetAt <= now) {
-    qrHits.set(ip, { n: 1, resetAt: now + QR_WINDOW_MS });
-    return true;
-  }
-  if (cur.n >= QR_LIMIT) return false;
-  cur.n++;
-  return true;
-}
 
 const photoStore = getStore({ name: "wrap-photos", consistency: "strong" });
 
 const app = new Hono<Env>().basePath("/api");
-app.use(
-  "*",
-  bodyLimit({
-    maxSize: 8 * 1024 * 1024,
-    onError: (c) => c.json({ error: "Requisição muito grande (máx. 8 MB)." }, 413),
-  }),
-);
-app.use("*", async (c, next) => {
-  await next();
-  c.header("X-Content-Type-Options", "nosniff");
-  if (!c.res.headers.has("Cache-Control") && !/^\/api\/(photos|vehicle-photos|material-photos|material-inspection-photos)\/\d+$/.test(c.req.path)) {
-    c.header("Cache-Control", "no-store");
-  }
-});
 app.use("*", authMiddleware);
 app.use("*", auditMiddleware);
 authRoutes(app as unknown as Hono<Env>);
+fleetRoutes(app as unknown as Hono<Env>);
 preferencesRoutes(app as unknown as Hono<Env>);
 notificationRoutes(app as unknown as Hono<Env>);
-trelloRoutes(app as unknown as Hono<Env>);
 calendarRoutes(app as unknown as Hono<Env>, { validate: validateEventLinks, apply: applyEventLinks, release: releaseEventReservations } satisfies EventLinks);
 
 const toId = (v: string) => {
@@ -128,17 +54,9 @@ const toId = (v: string) => {
 app.onError((err, c) => {
   console.error(err);
   if ((err as any)?.status === 401) return c.json({ error: "Faça login para continuar." }, 401);
-  const code = (err as any)?.code ?? (err as any)?.cause?.code;
-  const constraint = String((err as any)?.constraint ?? (err as any)?.cause?.constraint ?? "");
   const message = String((err as any)?.message ?? "");
-  if (code === "23505" || message.includes("unique")) {
-    if (constraint.includes("vehicles_plate") || message.includes("vehicles_plate")) {
-      return c.json({ error: "Já existe um veículo com essa placa." }, 409);
-    }
-    if (constraint.includes("users_username") || message.includes("users_username")) {
-      return c.json({ error: "Já existe um usuário com esse login." }, 409);
-    }
-    return c.json({ error: "Já existe um registro com esses dados." }, 409);
+  if (message.includes("unique") || (err as any)?.code === "23505" || (err as any)?.cause?.code === "23505") {
+    return c.json({ error: "Já existe um veículo com essa placa." }, 409);
   }
   return c.json({ error: "Erro interno. Tente novamente." }, 500);
 });
@@ -148,15 +66,7 @@ app.onError((err, c) => {
 app.get("/vehicles", async (c) => {
   const [allVehicles, allInspections, basePhotos, legacyPhotos] = await Promise.all([
     db.select().from(vehicles).orderBy(vehicles.plate),
-    db
-      .select({
-        id: inspections.id,
-        vehicleId: inspections.vehicleId,
-        condition: inspections.condition,
-        inspectedAt: inspections.inspectedAt,
-      })
-      .from(inspections)
-      .orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
+    db.select().from(inspections).orderBy(desc(inspections.inspectedAt), desc(inspections.id)),
     // Fotos "base" do veículo: a primeira (por ordem de capa) é a capa do card.
     db.select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id }).from(vehiclePhotos).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id),
     // Veículos antigos, sem foto base: capa provisória = foto mais antiga de vistoria (não muda a cada vistoria nova).
@@ -268,9 +178,11 @@ app.delete("/vehicles/:id", async (c) => {
     .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
     .where(eq(inspections.vehicleId, id));
   const baseRows = await db.select({ blobKey: vehiclePhotos.blobKey }).from(vehiclePhotos).where(eq(vehiclePhotos.vehicleId, id));
-  const [deleted] = await db.delete(vehicles).where(eq(vehicles.id, id)).returning({ id: vehicles.id });
-  if (!deleted) return c.json({ error: "Veículo não encontrado." }, 404);
-  await deleteBlobs([...rows, ...baseRows].map((r) => r.blobKey));
+  // Viagens da frota seguram o veículo (FK restrict): avisa em vez de devolver erro interno.
+  const [trip] = await db.select({ id: fleetTrips.id }).from(fleetTrips).where(eq(fleetTrips.vehicleId, id)).limit(1);
+  if (trip) return c.json({ error: "Este veículo tem viagens registradas no Controle de Frota. Um administrador precisa excluí-las antes." }, 409);
+  await db.delete(vehicles).where(eq(vehicles.id, id));
+  await Promise.all([...rows, ...baseRows].map((r) => photoStore.delete(r.blobKey)));
   return c.json({ ok: true });
 });
 
@@ -287,8 +199,7 @@ app.post("/vehicles/:id/inspections", async (c) => {
   const [vehicle] = await db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, vehicleId));
   if (!vehicle) return c.json({ error: "Veículo não encontrado." }, 404);
 
-  const date = parseInspectedAt(body.inspectedAt);
-  if (!date) return c.json({ error: "Data da vistoria inválida." }, 400);
+  const date = body.inspectedAt ? new Date(body.inspectedAt) : new Date();
   const [created] = await db
     .insert(inspections)
     .values({
@@ -296,7 +207,7 @@ app.post("/vehicles/:id/inspections", async (c) => {
       condition,
       inspector: str(body.inspector, 120),
       notes: str(body.notes, 4000),
-      inspectedAt: date,
+      inspectedAt: Number.isNaN(date.getTime()) ? new Date() : date,
     })
     .returning();
   return c.json(created, 201);
@@ -306,9 +217,8 @@ app.delete("/inspections/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Vistoria não encontrada." }, 404);
   const rows = await db.select({ blobKey: photos.blobKey }).from(photos).where(eq(photos.inspectionId, id));
-  const [deleted] = await db.delete(inspections).where(eq(inspections.id, id)).returning({ id: inspections.id });
-  if (!deleted) return c.json({ error: "Vistoria não encontrada." }, 404);
-  await deleteBlobs(rows.map((r) => r.blobKey));
+  await db.delete(inspections).where(eq(inspections.id, id));
+  await Promise.all(rows.map((r) => photoStore.delete(r.blobKey)));
   return c.json({ ok: true });
 });
 
@@ -324,91 +234,41 @@ app.post("/inspections/:id/photos", async (c) => {
   const form = await c.req.formData();
   const file = form.get("photo");
   if (!(file instanceof File)) return c.json({ error: "Envie uma foto." }, 400);
+  if (!file.type.startsWith("image/")) return c.json({ error: "O arquivo precisa ser uma imagem." }, 400);
   if (file.size > MAX_PHOTO_BYTES) return c.json({ error: "Foto muito grande (máx. 6 MB)." }, 413);
-  const bytes = await file.arrayBuffer();
-  if (!isAllowedImageFile(file, new Uint8Array(bytes))) return c.json({ error: "Formato não permitido. Envie JPEG, PNG, WebP, GIF, HEIC ou AVIF." }, 400);
 
   const angleRaw = str(form.get("angle"), 30);
   const angle = ANGLES.includes(angleRaw as any) ? angleRaw : "outro";
   const blobKey = `inspections/${inspectionId}/${crypto.randomUUID()}`;
 
-  const [created] = await storeBlobAndInsert(blobKey, bytes, () =>
-    db.insert(photos).values({ inspectionId, blobKey, angle, contentType: file.type.toLowerCase() }).returning(),
-  );
+  await photoStore.set(blobKey, await file.arrayBuffer());
+  const [created] = await db
+    .insert(photos)
+    .values({ inspectionId, blobKey, angle, contentType: file.type })
+    .returning();
   return c.json({ id: created.id, angle: created.angle, createdAt: created.createdAt }, 201);
 });
 
-/** Busca global (cabeçalho): materiais de todas as abas, plotagens e atividades do calendário. */
+/** Busca global (cabeçalho): materiais de todas as abas e plotagens, por nome, tipo, local, placa, modelo ou motorista. */
 app.get("/search", async (c) => {
   const q = str(c.req.query("q"), 60);
-  if (q.length < 2) return c.json({ materials: [], vehicles: [], activities: [] });
+  if (q.length < 2) return c.json({ materials: [], vehicles: [] });
   const like = `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
-  const [mats, vehs, acts] = await Promise.all([
+  const [mats, vehs] = await Promise.all([
     db
       .select({ id: materials.id, name: materials.name, section: materials.section, category: materials.category, location: materials.location, quantity: materials.quantity })
       .from(materials)
-      .where(or(ilike(materials.name, like), ilike(materials.category, like), ilike(materials.location, like), ilike(materials.notes, like)))
+      .where(or(ilike(materials.name, like), ilike(materials.category, like), ilike(materials.location, like)))
       .orderBy(materials.name)
-      .limit(24),
+      .limit(8),
     db
       .select({ id: vehicles.id, plate: vehicles.plate, model: vehicles.model, unit: vehicles.unit, driver: vehicles.driver })
       .from(vehicles)
-      .where(or(ilike(vehicles.plate, like), ilike(vehicles.model, like), ilike(vehicles.driver, like), ilike(vehicles.unit, like), ilike(vehicles.notes, like)))
+      .where(or(ilike(vehicles.plate, like), ilike(vehicles.model, like), ilike(vehicles.driver, like), ilike(vehicles.unit, like)))
       .orderBy(vehicles.plate)
-      .limit(8),
-    db
-      .select()
-      .from(activities)
-      .where(or(ilike(activities.title, like), ilike(activities.notes, like), sql`array_to_string(${activities.stores}, ' ') ilike ${like}`, sql`array_to_string(${activities.responsibles}, ' ') ilike ${like}`))
-      .orderBy(desc(activities.date), activities.title)
-      .limit(8),
+      .limit(6),
   ]);
-
-  const matIds = mats.map((m) => m.id);
-  const vehIds = vehs.map((v) => v.id);
-  const [matCovers, vehBaseCovers, vehLegacyCovers] = await Promise.all([
-    matIds.length
-      ? db
-          .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
-          .from(materialPhotos)
-          .where(inArray(materialPhotos.materialId, matIds))
-          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
-      : Promise.resolve([]),
-    vehIds.length
-      ? db
-          .select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id })
-          .from(vehiclePhotos)
-          .where(inArray(vehiclePhotos.vehicleId, vehIds))
-          .orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
-      : Promise.resolve([]),
-    vehIds.length
-      ? db
-          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
-          .from(photos)
-          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
-          .where(inArray(inspections.vehicleId, vehIds))
-          .groupBy(inspections.vehicleId)
-      : Promise.resolve([]),
-  ]);
-
-  const matCoverBy = new Map<number, number>();
-  for (const p of matCovers) if (!matCoverBy.has(p.materialId)) matCoverBy.set(p.materialId, p.id);
-  const vehBaseBy = new Map<number, number>();
-  for (const p of vehBaseCovers) if (!vehBaseBy.has(p.vehicleId)) vehBaseBy.set(p.vehicleId, p.id);
-  const vehLegacyBy = new Map(vehLegacyCovers.map((p) => [p.vehicleId, p.id]));
-
-  return c.json({
-    materials: mats.map((m) => ({ ...m, coverPhotoId: matCoverBy.get(m.id) ?? null })),
-    vehicles: vehs.map((v) => {
-      const baseId = vehBaseBy.get(v.id);
-      const legacyId = vehLegacyBy.get(v.id);
-      return {
-        ...v,
-        coverPhoto: baseId ? { kind: "base" as const, id: baseId } : legacyId ? { kind: "inspection" as const, id: legacyId } : null,
-      };
-    }),
-    activities: acts,
-  });
+  return c.json({ materials: mats, vehicles: vehs });
 });
 
 /**
@@ -460,43 +320,6 @@ app.get("/pending", async (c) => {
   const lateInsp = (rows: { id: number; last: Date | string | null }[]) =>
     rows.filter((r) => r.last === null || Date.now() - new Date(r.last).getTime() > OVERDUE_MS);
 
-  const lateMatInsp = lateInsp(matInsp as any) as { id: number; name: string; section: string; last: Date | string | null }[];
-  const lateVehInsp = lateInsp(vehInsp as any) as { id: number; plate: string; model: string; last: Date | string | null }[];
-
-  // Busca capas apenas dos itens retornados nas pendências (em paralelo).
-  const matIds = [...new Set([...returns.map((x) => x.r.materialId), ...upcoming.map((x) => x.r.materialId), ...low.map((x) => x.id), ...lateMatInsp.map((x) => x.id)])];
-  const vehIds = lateVehInsp.map((v) => v.id);
-  const [matCovers, vehBaseCovers, vehLegacyCovers] = await Promise.all([
-    matIds.length
-      ? db
-          .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
-          .from(materialPhotos)
-          .where(inArray(materialPhotos.materialId, matIds))
-          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
-      : Promise.resolve([]),
-    vehIds.length
-      ? db
-          .select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id })
-          .from(vehiclePhotos)
-          .where(inArray(vehiclePhotos.vehicleId, vehIds))
-          .orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
-      : Promise.resolve([]),
-    vehIds.length
-      ? db
-          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
-          .from(photos)
-          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
-          .where(inArray(inspections.vehicleId, vehIds))
-          .groupBy(inspections.vehicleId)
-      : Promise.resolve([]),
-  ]);
-
-  const matCoverBy = new Map<number, number>();
-  for (const p of matCovers) if (!matCoverBy.has(p.materialId)) matCoverBy.set(p.materialId, p.id);
-  const vehBaseBy = new Map<number, number>();
-  for (const p of vehBaseCovers) if (!vehBaseBy.has(p.vehicleId)) vehBaseBy.set(p.vehicleId, p.id);
-  const vehLegacyBy = new Map(vehLegacyCovers.map((p) => [p.vehicleId, p.id]));
-
   return c.json({
     returns: returns.map(({ r, name }) => ({
       reservationId: r.id,
@@ -507,35 +330,14 @@ app.get("/pending", async (c) => {
       startDate: r.startDate,
       endDate: r.endDate,
       daysLate: Math.max(1, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r.endDate}T00:00:00Z`)) / 86_400_000)),
-      coverPhotoId: matCoverBy.get(r.materialId) ?? null,
     })),
-    upcoming: upcoming.map(({ r, name }) => ({
-      reservationId: r.id,
-      materialId: r.materialId,
-      materialName: name,
-      quantity: r.quantity,
-      eventTitle: r.eventTitle,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      coverPhotoId: matCoverBy.get(r.materialId) ?? null,
-    })),
-    lowStock: low.map((m) => ({ ...m, coverPhotoId: matCoverBy.get(m.id) ?? null })),
-    materialInspections: lateMatInsp
-      .map((m) => ({ id: m.id, name: m.name, section: m.section, days: daysAgo(m.last), coverPhotoId: matCoverBy.get(m.id) ?? null }))
+    upcoming: upcoming.map(({ r, name }) => ({ reservationId: r.id, materialId: r.materialId, materialName: name, quantity: r.quantity, eventTitle: r.eventTitle, startDate: r.startDate, endDate: r.endDate })),
+    lowStock: low,
+    materialInspections: lateInsp(matInsp as any)
+      .map((m: any) => ({ id: m.id, name: m.name, section: m.section, days: daysAgo(m.last) }))
       .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
-    vehicleInspections: lateVehInsp
-      .map((v) => {
-        const baseId = vehBaseBy.get(v.id);
-        const legacyId = vehLegacyBy.get(v.id);
-        return {
-          id: v.id,
-          plate: v.plate,
-          model: v.model,
-          days: daysAgo(v.last),
-          coverPhotoId: baseId ?? legacyId ?? null,
-          coverPhotoKind: baseId ? ("base" as const) : legacyId ? ("inspection" as const) : undefined,
-        };
-      })
+    vehicleInspections: lateInsp(vehInsp as any)
+      .map((v: any) => ({ id: v.id, plate: v.plate, model: v.model, days: daysAgo(v.last) }))
       .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
   });
 });
@@ -573,15 +375,19 @@ app.get("/photos/:id", async (c) => {
   if (!photo) return c.notFound();
   const data = await photoStore.get(photo.blobKey, { type: "stream" });
   if (!data) return c.notFound();
-  return new Response(data, { headers: photoHeaders(photo.contentType) });
+  return new Response(data, {
+    headers: {
+      "Content-Type": photo.contentType,
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
 });
 
 app.delete("/photos/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Foto não encontrada." }, 404);
   const [photo] = await db.delete(photos).where(eq(photos.id, id)).returning();
-  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
-  await deleteBlobs([photo.blobKey]);
+  if (photo) await photoStore.delete(photo.blobKey);
   return c.json({ ok: true });
 });
 
@@ -602,14 +408,12 @@ app.post("/vehicles/:id/photos", async (c) => {
   const form = await c.req.formData();
   const file = form.get("photo");
   if (!(file instanceof File)) return c.json({ error: "Envie uma foto." }, 400);
+  if (!file.type.startsWith("image/")) return c.json({ error: "O arquivo precisa ser uma imagem." }, 400);
   if (file.size > MAX_PHOTO_BYTES) return c.json({ error: "Foto muito grande (máx. 6 MB)." }, 413);
-  const bytes = await file.arrayBuffer();
-  if (!isAllowedImageFile(file, new Uint8Array(bytes))) return c.json({ error: "Formato não permitido. Envie JPEG, PNG, WebP, GIF, HEIC ou AVIF." }, 400);
 
   const blobKey = `vehicle-photos/${vehicleId}/${crypto.randomUUID()}`;
-  const [created] = await storeBlobAndInsert(blobKey, bytes, () =>
-    db.insert(vehiclePhotos).values({ vehicleId, blobKey, contentType: file.type.toLowerCase() }).returning(),
-  );
+  await photoStore.set(blobKey, await file.arrayBuffer());
+  const [created] = await db.insert(vehiclePhotos).values({ vehicleId, blobKey, contentType: file.type }).returning();
   return c.json({ id: created.id, createdAt: created.createdAt }, 201);
 });
 
@@ -620,15 +424,14 @@ app.get("/vehicle-photos/:id", async (c) => {
   if (!photo) return c.notFound();
   const data = await photoStore.get(photo.blobKey, { type: "stream" });
   if (!data) return c.notFound();
-  return new Response(data, { headers: photoHeaders(photo.contentType) });
+  return new Response(data, { headers: { "Content-Type": photo.contentType, "Cache-Control": "public, max-age=31536000, immutable" } });
 });
 
 app.delete("/vehicle-photos/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Foto não encontrada." }, 404);
   const [photo] = await db.delete(vehiclePhotos).where(eq(vehiclePhotos.id, id)).returning();
-  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
-  await deleteBlobs([photo.blobKey]);
+  if (photo) await photoStore.delete(photo.blobKey);
   return c.json({ ok: true });
 });
 
@@ -651,18 +454,17 @@ app.post("/photos/:id/make-cover", async (c) => {
   const data = await photoStore.get(row.photo.blobKey, { type: "arrayBuffer" });
   if (!data) return c.json({ error: "Arquivo da foto não encontrado." }, 404);
   const blobKey = `vehicle-photos/${row.vehicleId}/${crypto.randomUUID()}`;
-  const [created] = await storeBlobAndInsert(blobKey, data, async () =>
-    db
-      .insert(vehiclePhotos)
-      .values({ vehicleId: row.vehicleId, blobKey, contentType: row.photo.contentType, sortOrder: await frontVehicleSort(row.vehicleId) })
-      .returning(),
-  );
+  await photoStore.set(blobKey, data);
+  const [created] = await db
+    .insert(vehiclePhotos)
+    .values({ vehicleId: row.vehicleId, blobKey, contentType: row.photo.contentType, sortOrder: await frontVehicleSort(row.vehicleId) })
+    .returning();
   return c.json({ id: created.id, createdAt: created.createdAt }, 201);
 });
 
 /* ---------- Materiais de marketing ---------- */
 
-const materialFields = (body: any, partial: boolean, section: string, current?: { lowStockEnabled: boolean; lowStockLimit: number | null }) => {
+const materialFields = (body: any, partial: boolean, section: string) => {
   const cfg = SECTIONS[section];
   const out: Partial<typeof materials.$inferInsert> = {};
   if (!partial || body.name !== undefined) out.name = str(body.name, 160);
@@ -686,11 +488,9 @@ const materialFields = (body: any, partial: boolean, section: string, current?: 
   if (!partial || body.notes !== undefined) out.notes = str(body.notes, 4000);
   // Baixo estoque configurável por item (só Brindes e Consumíveis): liga/desliga + limite próprio.
   if (cfg.lowStock && (!partial || body.lowStockEnabled !== undefined || body.lowStockLimit !== undefined)) {
-    const enabled = body.lowStockEnabled !== undefined ? body.lowStockEnabled === true : (current?.lowStockEnabled ?? false);
-    const rawLimit = body.lowStockLimit !== undefined ? body.lowStockLimit : current?.lowStockLimit;
-    const limit = Math.floor(Number(rawLimit));
-    out.lowStockEnabled = enabled;
-    out.lowStockLimit = enabled && Number.isFinite(limit) && rawLimit !== "" && rawLimit !== null ? Math.min(Math.max(limit, 0), 1_000_000) : null;
+    const limit = Math.floor(Number(body.lowStockLimit));
+    out.lowStockEnabled = body.lowStockEnabled === true;
+    out.lowStockLimit = out.lowStockEnabled && Number.isFinite(limit) && body.lowStockLimit !== "" && body.lowStockLimit !== null ? Math.min(Math.max(limit, 0), 1_000_000) : null;
   }
   return out;
 };
@@ -711,26 +511,24 @@ async function applyMovement(input: {
   if (!type) return { ok: false, status: 400, error: "Escolha entrada ou saída." };
   if (!Number.isFinite(qty) || qty < 1 || qty > 1_000_000) return { ok: false, status: 400, error: "Informe uma quantidade maior que zero." };
 
-  return db.transaction(async (tx) => {
-    const [item] = await tx.select().from(materials).where(eq(materials.id, input.materialId));
-    if (!item || !SECTIONS[item.section]?.movements) return { ok: false as const, status: 404 as const, error: "Item não encontrado." };
+  const [item] = await db.select().from(materials).where(eq(materials.id, input.materialId));
+  if (!item || !SECTIONS[item.section]?.movements) return { ok: false, status: 404, error: "Item não encontrado." };
 
-    const delta = type === "entrada" ? qty : -qty;
-    const [updated] = await tx
-      .update(materials)
-      .set({ quantity: sql`${materials.quantity} + ${delta}`, updatedAt: new Date() })
-      .where(and(eq(materials.id, item.id), sql`${materials.quantity} + ${delta} >= 0`))
-      .returning({ quantity: materials.quantity });
-    if (!updated) {
-      const [now] = await tx.select({ quantity: materials.quantity }).from(materials).where(eq(materials.id, item.id));
-      return { ok: false as const, status: 409 as const, error: `Saldo insuficiente: há ${now?.quantity ?? 0} em estoque.` };
-    }
-    const [movement] = await tx
-      .insert(stockMovements)
-      .values({ materialId: item.id, type, quantity: qty, balanceAfter: updated.quantity, person: input.person, notes: input.notes, source: input.source })
-      .returning();
-    return { ok: true as const, movement };
-  });
+  const delta = type === "entrada" ? qty : -qty;
+  const [updated] = await db
+    .update(materials)
+    .set({ quantity: sql`${materials.quantity} + ${delta}`, updatedAt: new Date() })
+    .where(and(eq(materials.id, item.id), sql`${materials.quantity} + ${delta} >= 0`))
+    .returning({ quantity: materials.quantity });
+  if (!updated) {
+    const [now] = await db.select({ quantity: materials.quantity }).from(materials).where(eq(materials.id, item.id));
+    return { ok: false, status: 409, error: `Saldo insuficiente: há ${now?.quantity ?? 0} em estoque.` };
+  }
+  const [movement] = await db
+    .insert(stockMovements)
+    .values({ materialId: item.id, type, quantity: qty, balanceAfter: updated.quantity, person: input.person, notes: input.notes, source: input.source })
+    .returning();
+  return { ok: true, movement };
 }
 
 /** Data de hoje (AAAA-MM-DD) no fuso de Brasília — as datas de reserva são texto, sem fuso. */
@@ -808,47 +606,33 @@ async function reserveMaterial(input: {
   endDate: string;
   person: string;
 }): Promise<ReserveResult> {
+  const [item] = await db.select({ id: materials.id, name: materials.name, section: materials.section }).from(materials).where(eq(materials.id, input.materialId));
+  if (!item || !SECTIONS[item.section]?.reservations) return { ok: false, status: 404, error: "Item não encontrado." };
   if (dayNum(input.endDate) - dayNum(input.startDate) + 1 > MAX_RESERVATION_DAYS) return { ok: false, status: 400, error: "Período de reserva longo demais." };
 
-  return db.transaction(async (tx) => {
-    // Bloqueia a linha do material durante a checagem+inserção: evita duas reservas simultâneas furarem o saldo.
-    const locked = await tx.execute(sql`select id, name, section, quantity from materials where id = ${input.materialId} for update`);
-    const item = (locked as unknown as { rows?: { id: number; name: string; section: string; quantity: number }[] }).rows?.[0]
-      ?? (Array.isArray(locked) ? (locked as { id: number; name: string; section: string; quantity: number }[])[0] : undefined);
-    if (!item || !SECTIONS[item.section]?.reservations) return { ok: false as const, status: 404 as const, error: "Item não encontrado." };
+  const before = await availabilityFor(item.id, input.startDate, input.endDate);
+  if (input.quantity > before.available) return { ok: false, status: 409, error: conflictMessage(item.name, before, input.startDate, input.endDate) };
 
-    const overlapping = await tx
-      .select()
-      .from(materialReservations)
-      .where(and(eq(materialReservations.materialId, item.id), eq(materialReservations.status, "reservado"), sql`${materialReservations.startDate} <= ${input.endDate}`, sql`${materialReservations.endDate} >= ${input.startDate}`));
-    const first = dayNum(input.startDate);
-    const days = dayNum(input.endDate) - first + 1;
-    const load = new Array<number>(Math.max(days, 1)).fill(0);
-    for (const r of overlapping) {
-      const from = Math.max(dayNum(r.startDate), first);
-      const to = Math.min(dayNum(r.endDate), first + days - 1);
-      for (let d = from; d <= to; d++) load[d - first] += r.quantity;
-    }
-    const peak = Math.max(0, ...load);
-    const available = Math.max(0, item.quantity - peak);
-    if (input.quantity > available) {
-      return { ok: false as const, status: 409 as const, error: conflictMessage(item.name, { quantity: item.quantity, peak, available, conflicts: overlapping }, input.startDate, input.endDate) };
-    }
-
-    const [reservation] = await tx
-      .insert(materialReservations)
-      .values({
-        materialId: item.id,
-        activityId: input.activityId,
-        eventTitle: input.eventTitle,
-        quantity: input.quantity,
-        startDate: input.startDate,
-        endDate: input.endDate,
-        reservedBy: input.person,
-      })
-      .returning();
-    return { ok: true as const, reservation };
-  });
+  const [reservation] = await db
+    .insert(materialReservations)
+    .values({
+      materialId: item.id,
+      activityId: input.activityId,
+      eventTitle: input.eventTitle,
+      quantity: input.quantity,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      reservedBy: input.person,
+    })
+    .returning();
+  // Duas reservas simultâneas podem passar pela checagem acima: confere de novo e desfaz a que estourou o saldo.
+  const after = await availabilityFor(item.id, input.startDate, input.endDate);
+  if (after.peak > after.quantity) {
+    await db.delete(materialReservations).where(eq(materialReservations.id, reservation.id));
+    const now = await availabilityFor(item.id, input.startDate, input.endDate);
+    return { ok: false, status: 409, error: conflictMessage(item.name, now, input.startDate, input.endDate) };
+  }
+  return { ok: true, reservation };
 }
 
 /** Valida os itens vinculados a um evento ANTES de criá-lo (tipo, quantidade e saldo). */
@@ -972,44 +756,14 @@ app.get("/materials", async (c) => {
   const all = await db.select().from(materials).where(eq(materials.section, section)).orderBy(materials.name);
   const ids = all.map((m) => m.id);
   const cfg = SECTIONS[section];
-  // Fotos, vistorias, contagem de fotos das vistorias e reservas buscam juntas em paralelo.
-  const [allPhotos, inspectionRows, inspectionPhotoCounts, activeReservations] = await Promise.all([
-    ids.length
-      ? db
-          .select({ id: materialPhotos.id, materialId: materialPhotos.materialId })
-          .from(materialPhotos)
-          .where(inArray(materialPhotos.materialId, ids))
-          .orderBy(materialPhotos.sortOrder, materialPhotos.id)
-      : Promise.resolve([]),
+  // Fotos, vistorias e reservas dependem só dos ids: buscam juntas em vez de uma depois da outra.
+  const [allPhotos, inspectionRows, activeReservations] = await Promise.all([
+    ids.length ? db.select().from(materialPhotos).where(inArray(materialPhotos.materialId, ids)).orderBy(materialPhotos.sortOrder, materialPhotos.id) : Promise.resolve([]),
     cfg.inspections && ids.length
-      ? db
-          .select({
-            id: materialInspections.id,
-            materialId: materialInspections.materialId,
-            condition: materialInspections.condition,
-            inspectedAt: materialInspections.inspectedAt,
-          })
-          .from(materialInspections)
-          .where(inArray(materialInspections.materialId, ids))
-          .orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
-      : Promise.resolve([]),
-    cfg.inspections && ids.length
-      ? db
-          .select({ inspectionId: materialInspectionPhotos.inspectionId, n: sql<number>`count(*)::int` })
-          .from(materialInspectionPhotos)
-          .innerJoin(materialInspections, eq(materialInspectionPhotos.inspectionId, materialInspections.id))
-          .where(inArray(materialInspections.materialId, ids))
-          .groupBy(materialInspectionPhotos.inspectionId)
+      ? db.select().from(materialInspections).where(inArray(materialInspections.materialId, ids)).orderBy(desc(materialInspections.inspectedAt), desc(materialInspections.id))
       : Promise.resolve([]),
     cfg.reservations && ids.length
-      ? db
-          .select({
-            materialId: materialReservations.materialId,
-            quantity: materialReservations.quantity,
-            endDate: materialReservations.endDate,
-          })
-          .from(materialReservations)
-          .where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")))
+      ? db.select().from(materialReservations).where(and(inArray(materialReservations.materialId, ids), eq(materialReservations.status, "reservado")))
       : Promise.resolve([]),
   ]);
   const byMaterial = new Map<number, number[]>();
@@ -1020,12 +774,19 @@ app.get("/materials", async (c) => {
   }
 
   // Abas com vistoria: devolve a vistoria mais recente de cada item (o "estado atual").
-  const latestByMaterial = new Map<number, (typeof inspectionRows)[number]>();
+  const latestByMaterial = new Map<number, typeof materialInspections.$inferSelect>();
   const countByMaterial = new Map<number, number>();
-  const inspectionPhotoCount = new Map(inspectionPhotoCounts.map((p) => [p.inspectionId, p.n]));
-  for (const r of inspectionRows) {
-    if (!latestByMaterial.has(r.materialId)) latestByMaterial.set(r.materialId, r);
-    countByMaterial.set(r.materialId, (countByMaterial.get(r.materialId) ?? 0) + 1);
+  const inspectionPhotoCount = new Map<number, number>();
+  if (inspectionRows.length) {
+    for (const r of inspectionRows) {
+      if (!latestByMaterial.has(r.materialId)) latestByMaterial.set(r.materialId, r);
+      countByMaterial.set(r.materialId, (countByMaterial.get(r.materialId) ?? 0) + 1);
+    }
+    const latestIds = [...latestByMaterial.values()].map((r) => r.id);
+    if (latestIds.length) {
+      const ph = await db.select({ inspectionId: materialInspectionPhotos.inspectionId }).from(materialInspectionPhotos).where(inArray(materialInspectionPhotos.inspectionId, latestIds));
+      for (const p of ph) inspectionPhotoCount.set(p.inspectionId, (inspectionPhotoCount.get(p.inspectionId) ?? 0) + 1);
+    }
   }
 
   // Abas com reserva (Materiais de MKT): quanto está reservado e se há retorno atrasado.
@@ -1067,24 +828,21 @@ app.post("/materials", async (c) => {
   const values = materialFields(body, false, section);
   if (!values.name) return c.json({ error: "O nome é obrigatório." }, 400);
   if (values.lowStockEnabled && values.lowStockLimit == null) return c.json({ error: "Informe o limite do alerta de baixo estoque." }, 400);
-  const created = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(materials)
-      .values({ ...(values as typeof materials.$inferInsert), section })
-      .returning();
-    if (SECTIONS[section].movements && row.quantity > 0) {
-      await tx.insert(stockMovements).values({
-        materialId: row.id,
-        type: "entrada",
-        quantity: row.quantity,
-        balanceAfter: row.quantity,
-        person: currentUser(c).name,
-        notes: "Estoque inicial",
-        source: "app",
-      });
-    }
-    return row;
-  });
+  const [created] = await db
+    .insert(materials)
+    .values({ ...(values as typeof materials.$inferInsert), section })
+    .returning();
+  if (SECTIONS[section].movements && created.quantity > 0) {
+    await db.insert(stockMovements).values({
+      materialId: created.id,
+      type: "entrada",
+      quantity: created.quantity,
+      balanceAfter: created.quantity,
+      person: currentUser(c).name,
+      notes: "Estoque inicial",
+      source: "app",
+    });
+  }
   return c.json(created, 201);
 });
 
@@ -1119,12 +877,9 @@ app.patch("/materials/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Material não encontrado." }, 404);
   const body = await c.req.json().catch(() => ({}));
-  const [current] = await db
-    .select({ section: materials.section, lowStockEnabled: materials.lowStockEnabled, lowStockLimit: materials.lowStockLimit })
-    .from(materials)
-    .where(eq(materials.id, id));
+  const [current] = await db.select({ section: materials.section }).from(materials).where(eq(materials.id, id));
   if (!current) return c.json({ error: "Item não encontrado." }, 404);
-  const updates = materialFields(body, true, current.section, current);
+  const updates = materialFields(body, true, current.section);
   if (updates.name === "") return c.json({ error: "O nome é obrigatório." }, 400);
   if (updates.lowStockEnabled && updates.lowStockLimit == null) return c.json({ error: "Informe o limite do alerta de baixo estoque." }, 400);
   const [updated] = await db
@@ -1139,22 +894,14 @@ app.patch("/materials/:id", async (c) => {
 app.delete("/materials/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Material não encontrado." }, 404);
-  const [openRes] = await db
-    .select({ id: materialReservations.id })
-    .from(materialReservations)
-    .where(and(eq(materialReservations.materialId, id), eq(materialReservations.status, "reservado")))
-    .limit(1);
-  if (openRes) return c.json({ error: "Este item possui reservas abertas. Confirme o retorno ou remova o vínculo antes de excluir." }, 409);
-
   const rows = await db.select({ blobKey: materialPhotos.blobKey }).from(materialPhotos).where(eq(materialPhotos.materialId, id));
   const inspectionRows = await db
     .select({ blobKey: materialInspectionPhotos.blobKey })
     .from(materialInspectionPhotos)
     .innerJoin(materialInspections, eq(materialInspectionPhotos.inspectionId, materialInspections.id))
     .where(eq(materialInspections.materialId, id));
-  const [deleted] = await db.delete(materials).where(eq(materials.id, id)).returning({ id: materials.id });
-  if (!deleted) return c.json({ error: "Material não encontrado." }, 404);
-  await deleteBlobs([...rows, ...inspectionRows].map((r) => r.blobKey));
+  await db.delete(materials).where(eq(materials.id, id));
+  await Promise.all([...rows, ...inspectionRows].map((r) => photoStore.delete(r.blobKey)));
   return c.json({ ok: true });
 });
 
@@ -1167,14 +914,12 @@ app.post("/materials/:id/photos", async (c) => {
   const form = await c.req.formData();
   const file = form.get("photo");
   if (!(file instanceof File)) return c.json({ error: "Envie uma foto." }, 400);
+  if (!file.type.startsWith("image/")) return c.json({ error: "O arquivo precisa ser uma imagem." }, 400);
   if (file.size > MAX_PHOTO_BYTES) return c.json({ error: "Foto muito grande (máx. 6 MB)." }, 413);
-  const bytes = await file.arrayBuffer();
-  if (!isAllowedImageFile(file, new Uint8Array(bytes))) return c.json({ error: "Formato não permitido. Envie JPEG, PNG, WebP, GIF, HEIC ou AVIF." }, 400);
 
   const blobKey = `materials/${materialId}/${crypto.randomUUID()}`;
-  const [created] = await storeBlobAndInsert(blobKey, bytes, () =>
-    db.insert(materialPhotos).values({ materialId, blobKey, contentType: file.type.toLowerCase() }).returning(),
-  );
+  await photoStore.set(blobKey, await file.arrayBuffer());
+  const [created] = await db.insert(materialPhotos).values({ materialId, blobKey, contentType: file.type }).returning();
   await db.update(materials).set({ updatedAt: new Date() }).where(eq(materials.id, materialId));
   return c.json(materialPhotoOut(created), 201);
 });
@@ -1186,15 +931,19 @@ app.get("/material-photos/:id", async (c) => {
   if (!photo) return c.notFound();
   const data = await photoStore.get(photo.blobKey, { type: "stream" });
   if (!data) return c.notFound();
-  return new Response(data, { headers: photoHeaders(photo.contentType) });
+  return new Response(data, {
+    headers: {
+      "Content-Type": photo.contentType,
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
 });
 
 app.delete("/material-photos/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Foto não encontrada." }, 404);
   const [photo] = await db.delete(materialPhotos).where(eq(materialPhotos.id, id)).returning();
-  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
-  await deleteBlobs([photo.blobKey]);
+  if (photo) await photoStore.delete(photo.blobKey);
   return c.json({ ok: true });
 });
 
@@ -1210,7 +959,7 @@ async function syncMaterialCondition(materialId: number) {
     .limit(1);
   await db
     .update(materials)
-    .set({ condition: latest?.condition ?? "bom", updatedAt: new Date() })
+    .set({ ...(latest ? { condition: latest.condition } : {}), updatedAt: new Date() })
     .where(eq(materials.id, materialId));
 }
 
@@ -1226,8 +975,7 @@ app.post("/materials/:id/inspections", async (c) => {
   if (!item) return c.json({ error: "Item não encontrado." }, 404);
   if (!SECTIONS[item.section]?.inspections) return c.json({ error: "Esta aba não usa vistorias." }, 400);
 
-  const date = parseInspectedAt(body.inspectedAt);
-  if (!date) return c.json({ error: "Data da vistoria inválida." }, 400);
+  const date = body.inspectedAt ? new Date(body.inspectedAt) : new Date();
   const [created] = await db
     .insert(materialInspections)
     .values({
@@ -1235,7 +983,7 @@ app.post("/materials/:id/inspections", async (c) => {
       condition,
       inspector: str(body.inspector, 120),
       notes: str(body.notes, 4000),
-      inspectedAt: date,
+      inspectedAt: Number.isNaN(date.getTime()) ? new Date() : date,
     })
     .returning();
   await syncMaterialCondition(materialId);
@@ -1246,11 +994,10 @@ app.delete("/material-inspections/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Vistoria não encontrada." }, 404);
   const [insp] = await db.select({ materialId: materialInspections.materialId }).from(materialInspections).where(eq(materialInspections.id, id));
-  if (!insp) return c.json({ error: "Vistoria não encontrada." }, 404);
   const rows = await db.select({ blobKey: materialInspectionPhotos.blobKey }).from(materialInspectionPhotos).where(eq(materialInspectionPhotos.inspectionId, id));
   await db.delete(materialInspections).where(eq(materialInspections.id, id));
-  await deleteBlobs(rows.map((r) => r.blobKey));
-  await syncMaterialCondition(insp.materialId);
+  await Promise.all(rows.map((r) => photoStore.delete(r.blobKey)));
+  if (insp) await syncMaterialCondition(insp.materialId);
   return c.json({ ok: true });
 });
 
@@ -1263,17 +1010,15 @@ app.post("/material-inspections/:id/photos", async (c) => {
   const form = await c.req.formData();
   const file = form.get("photo");
   if (!(file instanceof File)) return c.json({ error: "Envie uma foto." }, 400);
+  if (!file.type.startsWith("image/")) return c.json({ error: "O arquivo precisa ser uma imagem." }, 400);
   if (file.size > MAX_PHOTO_BYTES) return c.json({ error: "Foto muito grande (máx. 6 MB)." }, 413);
-  const bytes = await file.arrayBuffer();
-  if (!isAllowedImageFile(file, new Uint8Array(bytes))) return c.json({ error: "Formato não permitido. Envie JPEG, PNG, WebP, GIF, HEIC ou AVIF." }, 400);
 
   const blobKey = `material-inspections/${inspectionId}/${crypto.randomUUID()}`;
-  const [created] = await storeBlobAndInsert(blobKey, bytes, () =>
-    db
-      .insert(materialInspectionPhotos)
-      .values({ inspectionId, blobKey, contentType: file.type.toLowerCase(), locationNote: str(form.get("notaLocalizacao"), 120) })
-      .returning(),
-  );
+  await photoStore.set(blobKey, await file.arrayBuffer());
+  const [created] = await db
+    .insert(materialInspectionPhotos)
+    .values({ inspectionId, blobKey, contentType: file.type, locationNote: str(form.get("notaLocalizacao"), 120) })
+    .returning();
   return c.json(inspectionPhotoOut(created), 201);
 });
 
@@ -1298,7 +1043,12 @@ app.get("/material-inspection-photos/:id", async (c) => {
   if (!photo) return c.notFound();
   const data = await photoStore.get(photo.blobKey, { type: "stream" });
   if (!data) return c.notFound();
-  return new Response(data, { headers: photoHeaders(photo.contentType) });
+  return new Response(data, {
+    headers: {
+      "Content-Type": photo.contentType,
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
 });
 
 /** sort_order para uma foto do item virar a primeira (capa). */
@@ -1329,12 +1079,11 @@ app.post("/material-inspection-photos/:id/make-cover", async (c) => {
   const data = await photoStore.get(row.photo.blobKey, { type: "arrayBuffer" });
   if (!data) return c.json({ error: "Arquivo da foto não encontrado." }, 404);
   const blobKey = `materials/${row.materialId}/${crypto.randomUUID()}`;
-  const [created] = await storeBlobAndInsert(blobKey, data, async () =>
-    db
-      .insert(materialPhotos)
-      .values({ materialId: row.materialId, blobKey, contentType: row.photo.contentType, sortOrder: await frontMaterialSort(row.materialId) })
-      .returning(),
-  );
+  await photoStore.set(blobKey, data);
+  const [created] = await db
+    .insert(materialPhotos)
+    .values({ materialId: row.materialId, blobKey, contentType: row.photo.contentType, sortOrder: await frontMaterialSort(row.materialId) })
+    .returning();
   await db.update(materials).set({ updatedAt: new Date() }).where(eq(materials.id, row.materialId));
   return c.json(materialPhotoOut(created), 201);
 });
@@ -1343,8 +1092,7 @@ app.delete("/material-inspection-photos/:id", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Foto não encontrada." }, 404);
   const [photo] = await db.delete(materialInspectionPhotos).where(eq(materialInspectionPhotos.id, id)).returning();
-  if (!photo) return c.json({ error: "Foto não encontrada." }, 404);
-  await deleteBlobs([photo.blobKey]);
+  if (photo) await photoStore.delete(photo.blobKey);
   return c.json({ ok: true });
 });
 
@@ -1359,7 +1107,6 @@ app.post("/materials/:id/reservations", async (c) => {
   if (!activityId) return c.json({ error: "Vincule a reserva a um evento do calendário." }, 400);
   const [activity] = await db.select().from(activities).where(eq(activities.id, activityId));
   if (!activity) return c.json({ error: "Evento não encontrado." }, 404);
-  if (activity.recurrence !== "none") return c.json({ error: "Reservar materiais só vale para evento único (sem repetição)." }, 400);
 
   const startDate = isoDay(body.startDate);
   const endDate = isoDay(body.endDate);
@@ -1456,34 +1203,14 @@ app.get("/stock-items", async (c) => {
  * Disponível = material com saldo; Em evento = reserva aberta dentro do prazo; Desmontar / Retornar = reserva vencida.
  */
 app.get("/materials-board", async (c) => {
-  const [rows, covers, reservations] = await Promise.all([
-    db
-      .select({
-        id: materials.id,
-        name: materials.name,
-        quantity: materials.quantity,
-        location: materials.location,
-        category: materials.category,
-      })
-      .from(materials)
-      .where(eq(materials.section, "materiais"))
-      .orderBy(materials.name),
-    db
-      .select({ materialId: materialPhotos.materialId, id: materialPhotos.id })
-      .from(materialPhotos)
-      .innerJoin(materials, eq(materialPhotos.materialId, materials.id))
-      .where(eq(materials.section, "materiais"))
-      .orderBy(materialPhotos.sortOrder, materialPhotos.id),
-    db
-      .select()
-      .from(materialReservations)
-      .where(eq(materialReservations.status, "reservado"))
-      .orderBy(materialReservations.endDate, materialReservations.id),
+  const items = await stockItems(["materiais"]);
+  const [meta, reservations] = await Promise.all([
+    db.select({ id: materials.id, category: materials.category }).from(materials).where(eq(materials.section, "materiais")),
+    db.select().from(materialReservations).where(eq(materialReservations.status, "reservado")).orderBy(materialReservations.endDate, materialReservations.id),
   ]);
-  const coverBy = new Map<number, number>();
-  for (const p of covers) if (!coverBy.has(p.materialId)) coverBy.set(p.materialId, p.id);
+  const catBy = new Map(meta.map((m) => [m.id, m.category]));
   return c.json({
-    items: rows.map((r) => ({ ...r, coverPhotoId: coverBy.get(r.id) ?? null })),
+    items: items.map(({ section: _s, ...i }) => ({ ...i, category: catBy.get(i.id) ?? "outro" })),
     reservations: reservations.map(reservationOut),
   });
 });
@@ -1518,65 +1245,14 @@ app.post("/materials/:id/movements", async (c) => {
   if (!id) return c.json({ error: "Item não encontrado." }, 404);
   const body = await c.req.json().catch(() => ({}));
   const person = str(body.person, 120) || currentUser(c).name;
-  // Materiais de MKT: a saída direta não pode "furar" reservas abertas (incluindo vencidas ainda não devolvidas e futuras).
+  // Materiais de MKT: a saída direta não pode "furar" reservas de eventos que ainda vão acontecer.
+  const [target] = await db.select({ section: materials.section, name: materials.name, quantity: materials.quantity }).from(materials).where(eq(materials.id, id));
   const outQty = Math.floor(Number(body.quantity));
-  if (body.type === "saida" && Number.isFinite(outQty) && outQty >= 1) {
-    const [target] = await db.select({ section: materials.section }).from(materials).where(eq(materials.id, id));
-    if (target && SECTIONS[target.section]?.reservations) {
-      const outcome = await db.transaction(async (tx) => {
-        const locked = await tx.execute(sql`select id, section, quantity from materials where id = ${id} for update`);
-        const item = (locked as unknown as { rows?: { id: number; section: string; quantity: number }[] }).rows?.[0]
-          ?? (Array.isArray(locked) ? (locked as { id: number; section: string; quantity: number }[])[0] : undefined);
-        if (!item) return { ok: false as const, status: 404 as const, error: "Item não encontrado." };
-        const openRes = await tx
-          .select({ quantity: materialReservations.quantity, startDate: materialReservations.startDate, endDate: materialReservations.endDate })
-          .from(materialReservations)
-          .where(and(eq(materialReservations.materialId, id), eq(materialReservations.status, "reservado")));
-        const today = todayBr();
-        let peak = 0;
-        if (openRes.length) {
-          let overdueQty = 0;
-          const active = openRes.filter((r) => {
-            if (r.endDate < today) {
-              overdueQty += r.quantity;
-              return false;
-            }
-            return true;
-          });
-          let futurePeak = 0;
-          if (active.length) {
-            const points = active.flatMap((r) => [
-              { d: r.startDate, delta: r.quantity },
-              { d: new Date(Date.parse(`${r.endDate}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10), delta: -r.quantity },
-            ]);
-            points.sort((a, b) => a.d.localeCompare(b.d) || a.delta - b.delta);
-            let cur = 0;
-            for (const pt of points) {
-              cur += pt.delta;
-              if (cur > futurePeak) futurePeak = cur;
-            }
-          }
-          peak = overdueQty + futurePeak;
-        }
-        const available = Math.max(0, item.quantity - peak);
-        if (outQty > available) {
-          return { ok: false as const, status: 409 as const, error: `Só dá para dar saída de ${available} un: ${peak} estão reservadas para eventos (pendentes ou futuros).` };
-        }
-        const [updated] = await tx
-          .update(materials)
-          .set({ quantity: sql`${materials.quantity} - ${outQty}`, updatedAt: new Date() })
-          .where(and(eq(materials.id, id), sql`${materials.quantity} - ${outQty} >= 0`))
-          .returning({ quantity: materials.quantity });
-        if (!updated) return { ok: false as const, status: 409 as const, error: `Saldo insuficiente: há ${item.quantity} em estoque.` };
-        const [movement] = await tx
-          .insert(stockMovements)
-          .values({ materialId: id, type: "saida", quantity: outQty, balanceAfter: updated.quantity, person, notes: str(body.notes, 500), source: "app" })
-          .returning();
-        return { ok: true as const, movement };
-      });
-      if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
-      return c.json(movementOut(outcome.movement), 201);
-    }
+  if (target && SECTIONS[target.section]?.reservations && body.type === "saida" && outQty >= 1) {
+    const from = todayBr();
+    const to = new Date(Date.parse(`${from}T00:00:00Z`) + (MAX_RESERVATION_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+    const a = await availabilityFor(id, from, to);
+    if (outQty > a.available) return c.json({ error: `Só dá para dar saída de ${a.available} un: ${a.peak} estão reservadas para eventos (hoje ou futuros).` }, 409);
   }
   const result = await applyMovement({ materialId: id, type: body.type, quantity: body.quantity, person, notes: str(body.notes, 500), source: "app" });
   if (!result.ok) return c.json({ error: result.error }, result.status);
@@ -1588,8 +1264,6 @@ app.post("/materials/:id/movements", async (c) => {
 app.get("/public/stock-items", async (c) => c.json(await stockItems(QR_SECTIONS)));
 
 app.post("/public/stock-movements", async (c) => {
-  const ip = c.req.header("x-nf-client-connection-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-  if (!checkQrRate(ip)) return c.json({ error: "Muitas solicitações seguidas. Aguarde alguns minutos e tente novamente." }, 429);
   const body = await c.req.json().catch(() => ({}));
   const person = str(body.person, 120);
   const materialId = toId(String(body.materialId));

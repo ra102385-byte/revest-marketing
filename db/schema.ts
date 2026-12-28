@@ -1,4 +1,5 @@
-import { pgTable, serial, text, timestamp, integer, index, jsonb, boolean } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, index, jsonb, boolean, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /** Veículos da frota. */
 export const vehicles = pgTable("vehicles", {
@@ -346,4 +347,55 @@ export const auditLog = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [index("audit_log_created_idx").on(t.createdAt), index("audit_log_entity_idx").on(t.entity, t.entityId)],
+);
+
+/* ---------- Controle de Frota (visitas). Reaproveita `vehicles`; nenhuma tabela acima muda. ---------- */
+
+/** Hodômetro e disponibilidade de cada veículo. A linha nasce na primeira retirada (ou no ajuste de KM). */
+export const fleetVehicleState = pgTable("fleet_vehicle_state", {
+  vehicleId: integer("vehicle_id")
+    .primaryKey()
+    .references(() => vehicles.id, { onDelete: "cascade" }),
+  currentKm: integer("current_km").notNull().default(0),
+  /** available | in_use */
+  status: text().notNull().default("available"),
+  activeTripId: integer("active_trip_id"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+/** Motoristas sugeridos na retirada, por unidade (mesmo texto de vehicles.unit). */
+export const fleetDrivers = pgTable("fleet_drivers", {
+  id: serial().primaryKey(),
+  unit: text().notNull().default(""),
+  name: text().notNull(),
+  active: boolean().notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+/** Viagens. status: open | closed. O índice único parcial impede duas viagens abertas do mesmo veículo. */
+export const fleetTrips = pgTable(
+  "fleet_trips",
+  {
+    id: serial().primaryKey(),
+    vehicleId: integer("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id, { onDelete: "restrict" }),
+    unit: text().notNull(),
+    driverName: text("driver_name").notNull(),
+    destination: text().notNull(),
+    startedAt: timestamp("started_at").notNull(),
+    startKm: integer("start_km").notNull(),
+    endedAt: timestamp("ended_at"),
+    endKm: integer("end_km"),
+    kmDriven: integer("km_driven"),
+    status: text().notNull().default("open"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("fleet_trips_one_open_idx").on(t.vehicleId).where(sql`status = 'open'`),
+    index("fleet_trips_unit_started_idx").on(t.unit, t.startedAt),
+    check("fleet_trips_km_check", sql`start_km >= 0 AND (end_km IS NULL OR end_km >= start_km)`),
+    check("fleet_trips_time_check", sql`ended_at IS NULL OR ended_at >= started_at`),
+  ],
 );

@@ -1,5 +1,5 @@
 [build]
-  command = "npm run build"
+  command = "npm run build && npx vite build --config vite.frota.config.ts"
   publish = "dist"
 
 [build.environment]
@@ -11,6 +11,11 @@
   targetPort = 5173
   port = 8889
   autoLaunch = false
+
+[[redirects]]
+  from = "/frota"
+  to = "/frota.html"
+  status = 200
 
 [[redirects]]
   from = "/plotagens"
