@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Building2, ChevronDown, Clock3, LayoutGrid, Settings } from "lucide-react";
 import { api, unitLabel } from "./api";
 import { useFleet } from "./useFleet";
 import type { Action, User } from "./types";
@@ -10,6 +11,11 @@ import TripModal from "./TripModal";
 const KEY = "frota:unidade";
 const read = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 const tabs = ["Painel", "Histórico", "Admin"] as const;
+const tabIcons = {
+  Painel: LayoutGrid,
+  Histórico: Clock3,
+  Admin: Settings,
+} as const;
 
 export default function App() {
   const [unit, setUnit] = useState<string | null>(read);
@@ -37,29 +43,89 @@ export default function App() {
 
   const saved = () => { setVersion((v) => v + 1); fleet.reload(); };
   const options = fleet.units.length ? fleet.units : units;
+  const isEmptyUnit = unit === "";
 
   return (
-    <div className="mx-auto max-w-3xl pb-24">
-      <header className="sticky top-0 z-10 bg-[#0B4F8A] p-3 text-white">
-        <h1 className="mb-2 text-xl font-bold">Controle de Frota</h1>
-        <select aria-label="Loja / Unidade" className="input text-[#17212B]" value={unit ?? ""} onChange={(e) => select(e.target.value)}>
-          {!options.length && <option value="">Nenhuma unidade cadastrada</option>}
-          {options.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
-        </select>
+    <div className="rf-shell">
+      <header className="rf-header">
+        <div className="rf-container rf-header-inner">
+          <div className="rf-brand">
+            <div className="rf-brand-mark" aria-hidden="true">
+              <img src="/logos/revest-mark.png" alt="" />
+            </div>
+            <div className="rf-brand-text">
+              <span className="rf-brand-kicker">Revest Acabamentos</span>
+              <h1 className="rf-brand-title">Controle de Frota</h1>
+            </div>
+          </div>
+
+          <nav className="rf-nav-desktop" aria-label="Navegação principal">
+            {tabs.map((t) => {
+              const Icon = tabIcons[t];
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTab(t)}
+                  aria-current={tab === t ? "page" : undefined}
+                  className="rf-nav-pill"
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span>{t}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="rf-unit-wrap">
+            <div className={`rf-unit-box ${isEmptyUnit ? "rf-unit-box--empty" : ""}`}>
+              <Building2 size={15} className="rf-unit-icon" aria-hidden="true" />
+              <select
+                aria-label="Loja / Unidade"
+                className="rf-unit-select"
+                value={unit ?? ""}
+                onChange={(e) => select(e.target.value)}
+              >
+                {!options.length && <option value="">Nenhuma unidade cadastrada</option>}
+                {options.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
+              </select>
+              <ChevronDown size={14} className="rf-unit-chevron" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
       </header>
-      <main className="p-3">
-        {fleet.error && <div role="alert" className="card mb-3 text-red-700">{fleet.error} <button className="btn ghost" onClick={fleet.reload}>Tentar de novo</button></div>}
+
+      <main className="rf-container rf-main">
+        {fleet.error && (
+          <div role="alert" className="rf-alert-error mb-4 flex items-center justify-between gap-3">
+            <span>{fleet.error}</span>
+            <button type="button" className="btn ghost !min-h-[2.25rem]" onClick={fleet.reload}>Tentar de novo</button>
+          </div>
+        )}
         {tab === "Admin" ? <Admin fleet={fleet} unit={unit ?? ""} user={user} onAuth={checkUser} onSaved={saved} />
-          : fleet.loading ? <p>Carregando…</p>
+          : fleet.loading ? <p className="rf-card rf-muted">Carregando frota…</p>
           : tab === "Painel" ? <Home vehicles={fleet.vehicles} open={setAction} />
           : <History key={unit} fleet={fleet} unit={unit ?? ""} open={setAction} isAdmin={isAdmin} version={version} onSaved={saved} />}
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-3 border-t bg-white pb-[env(safe-area-inset-bottom)]">
-        {tabs.map((t) => (
-          <button key={t} onClick={() => setTab(t)} aria-current={tab === t ? "page" : undefined}
-            className={`min-h-[56px] border-t-4 font-bold ${tab === t ? "border-[#0B4F8A] text-[#0B4F8A]" : "border-transparent text-slate-500"}`}>{t}</button>
-        ))}
+
+      <nav className="rf-nav-mobile" aria-label="Navegação principal">
+        {tabs.map((t) => {
+          const Icon = tabIcons[t];
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              aria-current={tab === t ? "page" : undefined}
+              className="rf-nav-mobile-btn"
+            >
+              <Icon size={18} aria-hidden="true" />
+              <span>{t}</span>
+            </button>
+          );
+        })}
       </nav>
+
       {action && <TripModal action={action} fleet={fleet} onClose={() => setAction(undefined)} onSaved={saved} />}
     </div>
   );

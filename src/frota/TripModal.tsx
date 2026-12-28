@@ -59,9 +59,10 @@ export default function TripModal({ action, fleet, onClose, onSaved }: { action:
   return (
     <Modal title={titles[action.type]} onClose={onClose}>
       <form onSubmit={submit}>
-        {trip && <p className="mb-3 rounded-lg bg-slate-100 p-3 text-sm">
-          <b>{vehicle?.plate} {vehicle?.model}</b><br />
-          {trip.driverName}, para {trip.destination}<br />KM inicial: {km(trip.startKm)}
+        {trip && <p className="rf-trip-box rf-muted mb-3 text-sm">
+          <b className="rf-tabular text-[#F4F4F5]">{vehicle?.plate} · {vehicle?.model}</b>
+          <span>{trip.driverName} — {trip.destination}</span>
+          <span className="rf-tabular text-xs">KM inicial: {km(trip.startKm)}</span>
         </p>}
         {action.type === "checkout" && <Field label="Veículo">
           <select required className="input" value={f.vehicle} onChange={(e) => {
@@ -78,22 +79,23 @@ export default function TripModal({ action, fleet, onClose, onSaved }: { action:
             <datalist id="frota-motoristas">{fleet.drivers.filter((d) => d.active).map((d) => <option key={d.id} value={d.name} />)}</datalist>
           </Field>
           <Field label="Destino / cliente da visita"><input required maxLength={200} className="input" value={f.destination} onChange={set("destination")} /></Field>
-          <Field label="KM inicial"><input required type="number" inputMode="numeric" min="0" step="1" className="input" value={f.startKm} onChange={set("startKm")} /></Field>
-          <Field label="Horário de saída"><input required type="datetime-local" className="input" value={f.start} onChange={set("start")} /></Field>
+          <Field label="KM inicial"><input required type="number" inputMode="numeric" min="0" step="1" className="input rf-tabular" value={f.startKm} onChange={set("startKm")} /></Field>
+          <Field label="Horário de saída"><input required type="datetime-local" className="input rf-tabular" value={f.start} onChange={set("start")} /></Field>
         </>}
         {showEnd && <>
           <Field label="KM final">
-            <input required type="number" inputMode="numeric" min={f.startKm} step="1" className="input" value={f.endKm} onChange={set("endKm")} aria-invalid={invalid} />
+            <input required type="number" inputMode="numeric" min={f.startKm} step="1" className="input rf-tabular" value={f.endKm} onChange={set("endKm")} aria-invalid={invalid} />
           </Field>
-          {invalid && <p className="mb-3 text-sm font-medium text-red-700">O KM final deve ser igual ou maior que {km(Number(f.startKm))}.</p>}
-          <Field label="Horário de devolução"><input required type="datetime-local" className="input" value={f.end} onChange={set("end")} /></Field>
-          <div className="mb-3 rounded-lg bg-[#0B4F8A] p-4 text-white">KM rodado
-            <div className="font-plate text-5xl">{driven === null || invalid ? "--" : km(driven)}</div>
+          {invalid && <p className="rf-alert-error mb-3 text-sm">O KM final deve ser igual ou maior que {km(Number(f.startKm))}.</p>}
+          <Field label="Horário de devolução"><input required type="datetime-local" className="input rf-tabular" value={f.end} onChange={set("end")} /></Field>
+          <div className="rf-km-highlight mb-3">
+            <span className="rf-muted block text-xs font-semibold uppercase tracking-wider">KM rodado</span>
+            <div className="rf-km-highlight-value mt-1">{driven === null || invalid ? "--" : km(driven)}</div>
           </div>
         </>}
-        {taken && <p role="alert" className="mb-3 text-red-700">Este veículo acabou de ser retirado. Escolha outro.</p>}
-        {error && <p role="alert" className="mb-3 text-red-700">{error}</p>}
-        <button className="btn primary w-full" disabled={busy || invalid || taken}>{busy ? "Salvando…" : buttons[action.type]}</button>
+        {taken && <p role="alert" className="rf-alert-error mb-3 text-sm">Este veículo acabou de ser retirado. Escolha outro.</p>}
+        {error && <p role="alert" className="rf-alert-error mb-3 text-sm">{error}</p>}
+        <button type="submit" className="btn primary w-full" disabled={busy || invalid || taken}>{busy ? "Salvando…" : buttons[action.type]}</button>
       </form>
     </Modal>
   );

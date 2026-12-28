@@ -46,55 +46,55 @@ export default function Admin({ fleet, unit, user, onAuth, onSaved }: Props) {
     run(() => api(d.id ? `/api/fleet/drivers/${d.id}` : "/api/fleet/drivers", d.id ? "PATCH" : "POST", { name: d.name, unit: d.unit }));
   };
 
-  const out = <button className="btn ghost w-full" onClick={() => api("/api/auth/logout", "POST").then(onAuth)}>Sair</button>;
+  const out = <button type="button" className="btn ghost w-full" onClick={() => api("/api/auth/logout", "POST").then(onAuth)}>Sair</button>;
 
   if (!user) return (
-    <form onSubmit={signIn} className="card">
-      <h2 className="mb-3 text-xl font-bold">Entrar como Admin</h2>
+    <form onSubmit={signIn} className="rf-card mx-auto max-w-md">
+      <h2 className="mb-3 text-lg font-bold">Entrar como Admin</h2>
       <Field label="Usuário"><input required autoComplete="username" className="input" value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} /></Field>
       <Field label="Senha"><input required type="password" autoComplete="current-password" className="input" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} /></Field>
-      {error && <p className="mb-3 text-red-700">{error}</p>}
-      <button className="btn primary w-full">Entrar</button>
+      {error && <p className="rf-alert-error mb-3 text-sm">{error}</p>}
+      <button type="submit" className="btn primary w-full">Entrar</button>
     </form>
   );
-  if (user.role !== "admin") return <div className="card"><p className="mb-3">{user.name} não tem perfil de Admin.</p>{out}</div>;
+  if (user.role !== "admin") return <div className="rf-card mx-auto max-w-md"><p className="rf-muted mb-3">{user.name} não tem perfil de Admin.</p>{out}</div>;
 
   const edit = (v: Vehicle) => { setError(""); setVehicle({ id: v.id, plate: v.plate, model: v.model, unit: v.unit, km: String(v.currentKm), oldKm: v.currentKm }); };
 
   return (
     <>
-      <section className="card mb-3">
-        <h2 className="mb-2 text-lg font-bold">Exportar histórico de {unitLabel(unit)}</h2>
-        <div className="mb-2 grid grid-cols-2 gap-2">
-          <label className="text-sm">De<input type="date" className="input" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
-          <label className="text-sm">Até<input type="date" className="input" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
+      <section className="rf-card mb-3">
+        <h2 className="mb-3 text-base font-bold">Exportar histórico de {unitLabel(unit)}</h2>
+        <div className="mb-3 grid grid-cols-2 gap-2.5">
+          <label className="rf-muted text-xs font-semibold uppercase tracking-wider">De<input type="date" className="input mt-1" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
+          <label className="rf-muted text-xs font-semibold uppercase tracking-wider">Até<input type="date" className="input mt-1" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
         </div>
-        <button className="btn primary w-full" onClick={() => window.location.assign(`/api/fleet/export?${q({ unit, ...range })}`)}>Exportar CSV (Excel)</button>
+        <button type="button" className="btn primary w-full" onClick={() => window.location.assign(`/api/fleet/export?${q({ unit, ...range })}`)}>Exportar CSV (Excel)</button>
       </section>
 
-      {error && !vehicle && !driver && <p role="alert" className="card mb-3 text-red-700">{error}</p>}
+      {error && !vehicle && !driver && <p role="alert" className="rf-alert-error mb-3">{error}</p>}
 
-      <section className="card mb-3">
-        <div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-lg font-bold">Veículos</h2>
-          <button className="btn primary" onClick={() => { setError(""); setVehicle({ plate: "", model: "", unit, km: "0", oldKm: 0 }); }}>Adicionar</button></div>
+      <section className="rf-card mb-3">
+        <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-base font-bold">Veículos</h2>
+          <button type="button" className="btn primary !min-h-[2.375rem] text-sm" onClick={() => { setError(""); setVehicle({ plate: "", model: "", unit, km: "0", oldKm: 0 }); }}>Adicionar</button></div>
         {fleet.vehicles.map((v) => (
-          <div key={v.id} className="flex items-center gap-2 border-t py-2">
-            <span className="flex-1">{v.plate} {v.model}</span>
-            <button className="btn ghost" onClick={() => edit(v)}>Editar</button>
+          <div key={v.id} className="rf-divider flex items-center gap-2 py-2.5">
+            <span className="rf-tabular flex-1 text-sm"><strong className="font-semibold">{v.plate}</strong> · {v.model}</span>
+            <button type="button" className="btn ghost !min-h-[2.25rem] text-sm" onClick={() => edit(v)}>Editar</button>
           </div>
         ))}
-        <p className="border-t pt-2 text-sm text-slate-600">Para criar uma unidade, informe o novo nome no cadastro de um veículo. Excluir veículos continua no app de plotagens.</p>
+        <p className="rf-divider rf-subtle pt-2.5 text-xs">Para criar uma unidade, informe o novo nome no cadastro de um veículo. Excluir veículos continua no app de plotagens.</p>
       </section>
 
-      <section className="card mb-3">
-        <div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-lg font-bold">Motoristas</h2>
-          <button className="btn primary" onClick={() => { setError(""); setDriver({ name: "", unit }); }}>Adicionar</button></div>
+      <section className="rf-card mb-3">
+        <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-base font-bold">Motoristas</h2>
+          <button type="button" className="btn primary !min-h-[2.375rem] text-sm" onClick={() => { setError(""); setDriver({ name: "", unit }); }}>Adicionar</button></div>
         {fleet.drivers.map((d: Driver) => (
-          <div key={d.id} className="flex flex-wrap items-center gap-2 border-t py-2">
-            <span className={`flex-1 ${d.active ? "" : "text-slate-400 line-through"}`}>{d.name}</span>
-            <button className="btn ghost" onClick={() => { setError(""); setDriver(d); }}>Editar</button>
-            <button className="btn ghost" disabled={busy} onClick={() => run(() => api(`/api/fleet/drivers/${d.id}`, "PATCH", { active: !d.active }))}>{d.active ? "Desativar" : "Ativar"}</button>
-            <button className="btn danger" disabled={busy} onClick={() => { setError(""); setDriver({ ...d, id: -d.id }); }}>Excluir</button>
+          <div key={d.id} className="rf-divider flex flex-wrap items-center gap-2 py-2.5">
+            <span className={`flex-1 text-sm ${d.active ? "" : "rf-subtle line-through"}`}>{d.name}</span>
+            <button type="button" className="btn ghost !min-h-[2.25rem] text-sm" onClick={() => { setError(""); setDriver(d); }}>Editar</button>
+            <button type="button" className="btn ghost !min-h-[2.25rem] text-sm" disabled={busy} onClick={() => run(() => api(`/api/fleet/drivers/${d.id}`, "PATCH", { active: !d.active }))}>{d.active ? "Desativar" : "Ativar"}</button>
+            <button type="button" className="btn danger !min-h-[2.25rem] text-sm" disabled={busy} onClick={() => { setError(""); setDriver({ ...d, id: -d.id }); }}>Excluir</button>
           </div>
         ))}
       </section>
@@ -102,22 +102,22 @@ export default function Admin({ fleet, unit, user, onAuth, onSaved }: Props) {
 
       {vehicle && <Modal title={vehicle.id ? "Editar veículo" : "Adicionar veículo"} onClose={() => setVehicle(undefined)}>
         <form onSubmit={saveVehicle}>
-          <Field label="Placa"><input required maxLength={12} className="input" value={vehicle.plate} onChange={(e) => setVehicle({ ...vehicle, plate: e.target.value.toUpperCase() })} /></Field>
+          <Field label="Placa"><input required maxLength={12} className="input rf-tabular uppercase" value={vehicle.plate} onChange={(e) => setVehicle({ ...vehicle, plate: e.target.value.toUpperCase() })} /></Field>
           <Field label="Modelo"><input required maxLength={120} className="input" value={vehicle.model} onChange={(e) => setVehicle({ ...vehicle, model: e.target.value })} /></Field>
           <Field label="Unidade / loja">
             <input maxLength={120} list="frota-unidades" className="input" value={vehicle.unit} onChange={(e) => setVehicle({ ...vehicle, unit: e.target.value })} />
             <datalist id="frota-unidades">{fleet.units.filter(Boolean).map((u) => <option key={u} value={u} />)}</datalist>
           </Field>
-          <Field label="KM atual"><input type="number" min="0" step="1" inputMode="numeric" className="input" value={vehicle.km} onChange={(e) => setVehicle({ ...vehicle, km: e.target.value })} /></Field>
-          {error && <p className="mb-3 text-red-700">{error}</p>}
-          <button className="btn primary w-full" disabled={busy}>Salvar</button>
+          <Field label="KM atual"><input type="number" min="0" step="1" inputMode="numeric" className="input rf-tabular" value={vehicle.km} onChange={(e) => setVehicle({ ...vehicle, km: e.target.value })} /></Field>
+          {error && <p className="rf-alert-error mb-3 text-sm">{error}</p>}
+          <button type="submit" className="btn primary w-full" disabled={busy}>Salvar</button>
         </form>
       </Modal>}
 
       {driver && (driver.id ?? 0) < 0 && <Modal title="Excluir motorista?" onClose={() => setDriver(undefined)}>
-        <p className="mb-3">{driver.name} sai da lista de sugestões. As viagens já registradas não mudam.</p>
-        {error && <p className="mb-3 text-red-700">{error}</p>}
-        <button className="btn danger w-full" disabled={busy} onClick={() => run(() => api(`/api/fleet/drivers/${-driver.id!}`, "DELETE"))}>Excluir motorista</button>
+        <p className="rf-muted mb-3 text-sm">{driver.name} sai da lista de sugestões. As viagens já registradas não mudam.</p>
+        {error && <p className="rf-alert-error mb-3 text-sm">{error}</p>}
+        <button type="button" className="btn danger w-full" disabled={busy} onClick={() => run(() => api(`/api/fleet/drivers/${-driver.id!}`, "DELETE"))}>Excluir motorista</button>
       </Modal>}
 
       {driver && (driver.id ?? 0) >= 0 && <Modal title={driver.id ? "Editar motorista" : "Adicionar motorista"} onClose={() => setDriver(undefined)}>
@@ -128,8 +128,8 @@ export default function Admin({ fleet, unit, user, onAuth, onSaved }: Props) {
               {fleet.units.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
             </select>
           </Field>
-          {error && <p className="mb-3 text-red-700">{error}</p>}
-          <button className="btn primary w-full" disabled={busy}>Salvar</button>
+          {error && <p className="rf-alert-error mb-3 text-sm">{error}</p>}
+          <button type="submit" className="btn primary w-full" disabled={busy}>Salvar</button>
         </form>
       </Modal>}
     </>

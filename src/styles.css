@@ -163,7 +163,7 @@ p { margin: 0; }
 .icon-btn-light:hover { background: rgba(255,255,255,.12) !important; color: #fff !important; }
 
 /* ---------- Plate (padrão Mercosul) ---------- */
-.plate { display: inline-flex; flex-direction: column; align-items: stretch; background: #fff; border: 2px solid var(--edge); border-radius: 6px; overflow: hidden; line-height: 1; flex-shrink: 0; }
+.plate { display: inline-flex; flex-direction: column; align-items: stretch; background: #fff; color: #141414; border: 2px solid var(--edge); border-radius: 6px; overflow: hidden; line-height: 1; flex-shrink: 0; }
 .plate-strip { background: var(--plate-blue); color: #fff; font: 700 7px/1 var(--mono); letter-spacing: .3em; text-align: center; padding: 3px 0 2px; }
 .plate-text { font: 700 15px/1 var(--mono); letter-spacing: .08em; padding: 5px 10px 6px; text-align: center; }
 .plate-sm .plate-text { font-size: 13px; padding: 4px 8px 5px; }
