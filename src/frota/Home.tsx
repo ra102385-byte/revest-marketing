@@ -1,9 +1,49 @@
-import { ArrowUpRight, Car, CheckCircle2, Clock, Gauge, MapPin, Navigation, User } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, Camera, Car, CheckCircle2, Clock, Gauge, MapPin, Navigation, User } from "lucide-react";
 import type { Action, Vehicle } from "./types";
 import { fmt, km } from "./format";
 import { Plate } from "./ui";
 
-export default function Home({ vehicles, open }: { vehicles: Vehicle[]; open: (a: Action) => void }) {
+export type VehicleCover = { src: string | null; count: number };
+
+function VehicleCoverPhoto({ cover }: { cover?: VehicleCover }) {
+  const [failed, setFailed] = useState(false);
+  const src = cover?.src ?? null;
+  const count = cover?.count ?? 0;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const extra = count - 1;
+  return (
+    <div className="rf-card-cover">
+      {src && !failed ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      ) : (
+        <div className="rf-card-cover-empty">
+          <Car size={28} strokeWidth={1.5} aria-hidden="true" />
+          <span>Sem fotos</span>
+        </div>
+      )}
+      {extra > 0 && (
+        <span className="rf-card-cover-badge">
+          <Camera size={13} aria-hidden="true" /> +{extra} foto{extra === 1 ? "" : "s"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export default function Home({
+  vehicles,
+  covers = {},
+  open,
+}: {
+  vehicles: Vehicle[];
+  covers?: Record<number, VehicleCover>;
+  open: (a: Action) => void;
+}) {
   const total = vehicles.length;
   const free = vehicles.filter((v) => v.status === "available").length;
   const busy = total - free;
@@ -40,28 +80,29 @@ export default function Home({ vehicles, open }: { vehicles: Vehicle[]; open: (a
           const trip = v.activeTrip;
           return (
             <article key={v.id} className="rf-card rf-card-vehicle">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <Plate value={v.plate} />
+              <VehicleCoverPhoto cover={covers[v.id]} />
+              <div className="rf-card-vehicle-body">
+                <div className="rf-card-vehicle-top">
+                  <Plate value={v.plate} size="sm" />
                   <span className={`rf-badge ${trip ? "rf-badge--busy" : "rf-badge--free"}`}>
                     <span className="rf-badge-dot" aria-hidden="true" />
                     <span>{trip ? "Em visita" : "Disponível"}</span>
                   </span>
                 </div>
 
-                <h3 className="rf-vehicle-model mt-3">{v.model}</h3>
+                <h3 className="rf-vehicle-model">{v.model}</h3>
 
                 {!trip ? (
-                  <div className="rf-meta-row mt-2">
+                  <div className="rf-meta-row">
                     <Gauge size={15} className="rf-subtle shrink-0" aria-hidden="true" />
                     <span>Último KM:</span>
-                    <strong className="text-[#F4F4F5]">{km(v.currentKm)} km</strong>
+                    <strong className="rf-tabular rf-text-strong">{km(v.currentKm)} km</strong>
                   </div>
                 ) : (
-                  <div className="rf-trip-box mt-3">
+                  <div className="rf-trip-box">
                     <div className="rf-meta-row">
-                      <User size={14} className="shrink-0 text-[#EAB308]" aria-hidden="true" />
-                      <span className="font-medium text-[#F4F4F5]">{trip.driverName}</span>
+                      <User size={14} className="rf-text-accent shrink-0" aria-hidden="true" />
+                      <span className="rf-text-strong font-medium">{trip.driverName}</span>
                     </div>
                     <div className="rf-meta-row">
                       <MapPin size={14} className="rf-subtle shrink-0" aria-hidden="true" />
@@ -73,19 +114,21 @@ export default function Home({ vehicles, open }: { vehicles: Vehicle[]; open: (a
                     </div>
                   </div>
                 )}
-              </div>
 
-              {!trip ? (
-                <button type="button" className="btn primary w-full" onClick={() => open({ type: "checkout", vehicle: v })}>
-                  <span>Retirar</span>
-                  <ArrowUpRight size={16} aria-hidden="true" />
-                </button>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" className="btn primary" onClick={() => open({ type: "checkin", trip })}>Devolver</button>
-                  <button type="button" className="btn ghost" onClick={() => open({ type: "edit", trip })}>Editar</button>
+                <div className="rf-card-vehicle-foot">
+                  {!trip ? (
+                    <button type="button" className="btn primary w-full" onClick={() => open({ type: "checkout", vehicle: v })}>
+                      <span>Retirar</span>
+                      <ArrowUpRight size={16} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" className="btn primary" onClick={() => open({ type: "checkin", trip })}>Devolver</button>
+                      <button type="button" className="btn ghost" onClick={() => open({ type: "edit", trip })}>Editar</button>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </article>
           );
         })}

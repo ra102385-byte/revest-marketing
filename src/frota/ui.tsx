@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import { MercosulPlate, type PlateSize } from "../components/MercosulPlate";
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
@@ -25,12 +26,6 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
   </label>
 );
 
-export const Plate = ({ value }: { value: string }) => (
-  <span className="rf-plate" aria-label={`Placa ${value}`}>
-    <span className="rf-plate-band">
-      <span>BR</span>
-      <span>MERCOSUL</span>
-    </span>
-    <span className="rf-plate-code">{value}</span>
-  </span>
+export const Plate = ({ value, size = "sm" }: { value: string; size?: PlateSize }) => (
+  <MercosulPlate plate={value} size={size} />
 );

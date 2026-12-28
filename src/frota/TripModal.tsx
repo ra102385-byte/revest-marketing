@@ -60,7 +60,7 @@ export default function TripModal({ action, fleet, onClose, onSaved }: { action:
     <Modal title={titles[action.type]} onClose={onClose}>
       <form onSubmit={submit}>
         {trip && <p className="rf-trip-box rf-muted mb-3 text-sm">
-          <b className="rf-tabular text-[#F4F4F5]">{vehicle?.plate} · {vehicle?.model}</b>
+          <b className="rf-tabular rf-text-strong">{vehicle?.plate} · {vehicle?.model}</b>
           <span>{trip.driverName} — {trip.destination}</span>
           <span className="rf-tabular text-xs">KM inicial: {km(trip.startKm)}</span>
         </p>}

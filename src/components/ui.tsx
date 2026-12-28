@@ -2,14 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, ImageOff, Minus, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { conditionLabel, type Condition } from "../lib";
 import { useBodyScrollLock } from "./scrollLock";
+import { MercosulPlate, type PlateSize } from "./MercosulPlate";
 
-export function Plate({ plate, size = "md" }: { plate: string; size?: "sm" | "md" | "lg" }) {
-  return (
-    <span className={`plate plate-${size}`} aria-label={`Placa ${plate}`}>
-      <span className="plate-strip">BRASIL</span>
-      <span className="plate-text">{plate}</span>
-    </span>
-  );
+export function Plate({ plate, size = "md" }: { plate: string; size?: PlateSize }) {
+  return <MercosulPlate plate={plate} size={size} />;
 }
 
 export function ConditionBadge({ condition }: { condition: Condition | null | undefined }) {

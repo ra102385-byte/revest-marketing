@@ -3,6 +3,19 @@
 <head>
 <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Controle de Frota — Revest Acabamentos</title>
+<script>
+  // Aplica o tema salvo apenas se houver último usuário registrado; caso contrário, usa o padrão degradê amarelo.
+  (function () {
+    try {
+      var id = localStorage.getItem("revest:last-user");
+      var p = id && JSON.parse(localStorage.getItem("revest:prefs:" + id) || "null");
+      var ok = { gradient: 1, cream: 1, white: 1, dark: 1 };
+      document.documentElement.dataset.theme = p && ok[p.theme] ? p.theme : "gradient";
+    } catch (e) {
+      document.documentElement.dataset.theme = "gradient";
+    }
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />

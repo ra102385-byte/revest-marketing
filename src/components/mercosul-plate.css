@@ -1,0 +1,233 @@
+/* Placa Mercosul compartilhada entre Plotagens e Retirada de Veículos */
+.mp-plate {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  background-color: #ffffff;
+  color: #141414;
+  border: 2px solid #141414;
+  border-radius: 6px;
+  overflow: hidden;
+  line-height: 1;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+  user-select: none;
+}
+
+/* Garante contraste da moldura da placa também no tema escuro */
+:root[data-theme="dark"] .mp-plate {
+  border-color: #3f3f46;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.mp-band {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 4px;
+  background-color: #003399;
+  color: #ffffff;
+  padding: 2.5px 5px;
+}
+
+.mp-mercosul {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: start;
+  min-width: 0;
+}
+
+.mp-mercosul-icon {
+  width: 11px;
+  height: 8px;
+  flex-shrink: 0;
+}
+
+.mp-mercosul-text {
+  font-family: "Archivo", "Inter", system-ui, sans-serif;
+  font-size: 4.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  opacity: 0.92;
+}
+
+.mp-country {
+  font-family: "Archivo", "Inter", system-ui, sans-serif;
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-align: center;
+  line-height: 1;
+  padding-left: 0.22em;
+}
+
+.mp-flag {
+  width: 13px;
+  height: 9px;
+  justify-self: end;
+  border-radius: 1px;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.mp-body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #ffffff;
+  background-image:
+    repeating-linear-gradient(
+      -30deg,
+      rgba(15, 23, 42, 0.028) 0,
+      rgba(15, 23, 42, 0.028) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    radial-gradient(circle at 72% 45%, rgba(0, 51, 153, 0.045), transparent 58%);
+  padding: 5px 12px 5px 22px;
+  min-height: 26px;
+}
+
+.mp-qr {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 9px;
+  height: 9px;
+  color: rgba(20, 20, 20, 0.72);
+}
+
+.mp-br {
+  position: absolute;
+  bottom: 2.5px;
+  left: 4px;
+  font-family: "Archivo", "Inter", system-ui, sans-serif;
+  font-size: 6px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #141414;
+  line-height: 1;
+}
+
+.mp-code {
+  font-family: "Barlow Condensed", "Archivo", system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: #141414;
+  line-height: 1;
+}
+
+/* Tamanho compacto para cards de listagem (Plotagens e Retirada) */
+.mp-plate--sm .mp-band {
+  padding: 2px 4px;
+  gap: 3px;
+}
+
+.mp-plate--sm .mp-mercosul-icon {
+  width: 9px;
+  height: 7px;
+}
+
+.mp-plate--sm .mp-mercosul-text {
+  font-size: 4px;
+}
+
+.mp-plate--sm .mp-country {
+  font-size: 6px;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+}
+
+.mp-plate--sm .mp-flag {
+  width: 11px;
+  height: 8px;
+}
+
+.mp-plate--sm .mp-body {
+  padding: 4px 9px 4px 19px;
+  min-height: 23px;
+}
+
+.mp-plate--sm .mp-qr {
+  width: 8px;
+  height: 8px;
+  top: 2.5px;
+  left: 3.5px;
+}
+
+.mp-plate--sm .mp-br {
+  font-size: 5.5px;
+  bottom: 2px;
+  left: 3.5px;
+}
+
+.mp-plate--sm .mp-code {
+  font-size: 15px;
+  letter-spacing: 0.07em;
+}
+
+/* Tamanho grande para cabeçalho de detalhes do veículo */
+.mp-plate--lg {
+  border-width: 3px;
+  border-radius: 9px;
+}
+
+.mp-plate--lg .mp-band {
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+.mp-plate--lg .mp-mercosul-icon {
+  width: 15px;
+  height: 11px;
+}
+
+.mp-plate--lg .mp-mercosul-text {
+  font-size: 6.5px;
+}
+
+.mp-plate--lg .mp-country {
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  padding-left: 0.28em;
+}
+
+.mp-plate--lg .mp-flag {
+  width: 19px;
+  height: 13px;
+}
+
+.mp-plate--lg .mp-body {
+  padding: 8px 18px 9px 34px;
+  min-height: 44px;
+}
+
+.mp-plate--lg .mp-qr {
+  width: 14px;
+  height: 14px;
+  top: 5px;
+  left: 6px;
+}
+
+.mp-plate--lg .mp-br {
+  font-size: 9px;
+  bottom: 4px;
+  left: 6px;
+}
+
+.mp-plate--lg .mp-code {
+  font-size: 32px;
+  letter-spacing: 0.09em;
+}
+
+@media (max-width: 640px) {
+  .mp-plate--lg .mp-code {
+    font-size: 26px;
+  }
+}
