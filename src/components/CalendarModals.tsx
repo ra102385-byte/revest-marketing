@@ -582,10 +582,10 @@ export function DayModal({
 
 /* ---------- Importar aniversários de cidades ---------- */
 
-const BIRTHDAY_TYPE = "Aniversários Cidades";
+export const BIRTHDAY_TYPE = "Aniversários Cidades";
 
 /** Última coluna da linha sem ano (DD/MM): essas linhas se repetem todo ano por padrão. */
-const lineHasNoYear = (line: string) => {
+export const lineHasNoYear = (line: string) => {
   const last = line.split(/\t|;|,/).pop()?.trim() ?? "";
   return /^\d{1,2}\s*[\/.-]\s*\d{1,2}$/.test(last);
 };

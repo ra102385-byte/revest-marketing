@@ -1,5 +1,5 @@
 import { usePreferences } from "../preferences";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, MapPin, Megaphone, Plus, Search } from "lucide-react";
 import { api, type MaterialSummary } from "../api";
 import { ConditionBadge, CoverPhoto, EmptyState, ErrorState, Stat } from "../components/ui";
@@ -54,6 +54,12 @@ function compareItems(a: MaterialSummary, b: MaterialSummary, key: SortKey, cfg:
 export function MaterialsPage({ section, initialId }: { section: SectionConfig; initialId?: number }) {
   const { prefs } = usePreferences();
   const [items, setItems, error, retry] = useCachedList<MaterialSummary>(`materials:${section.key}`, () => api.listMaterials(section.key));
+
+  useEffect(() => {
+    const refresh = () => retry();
+    window.addEventListener("inventory:refresh", refresh);
+    return () => window.removeEventListener("inventory:refresh", refresh);
+  }, [retry]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const [status, setStatus] = useState<StatusFilter>("todos");

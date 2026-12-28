@@ -246,6 +246,16 @@ export function CalendarPage() {
   );
 
   useEffect(() => {
+    const refresh = () => {
+      loadTypes();
+      loadActivities();
+      loadOverdue();
+    };
+    window.addEventListener("calendar:refresh", refresh);
+    return () => window.removeEventListener("calendar:refresh", refresh);
+  }, [loadTypes, loadActivities, loadOverdue]);
+
+  useEffect(() => {
     loadTypes();
     api.calendarStores().then(setStores).catch(() => {});
     api.listUsers().then((u) => setPeopleNames(u.map((x) => x.name))).catch(() => {});

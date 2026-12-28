@@ -38,8 +38,19 @@ export function SuppliersPage() {
 
   useEffect(() => {
     const on = () => setQuery(queryFromUrl());
+    const refresh = () => {
+      try {
+        setData(loadSuppliers());
+      } catch {
+        /* ignora */
+      }
+    };
     window.addEventListener("popstate", on);
-    return () => window.removeEventListener("popstate", on);
+    window.addEventListener("suppliers:refresh", refresh);
+    return () => {
+      window.removeEventListener("popstate", on);
+      window.removeEventListener("suppliers:refresh", refresh);
+    };
   }, []);
 
   if (initial.error) return <ErrorState message={initial.error} />;

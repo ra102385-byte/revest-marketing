@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Building2, CalendarDays, Car, ChevronDown, CupSoda, Frame, Gift, Check, CircleHelp, History, Layers, LogOut, Megaphone, QrCode as QrIcon, Search, Settings, Signpost, Upload, Wrench } from "lucide-react";
+import { Building2, CalendarDays, Car, ChevronDown, CupSoda, Download, Frame, Gift, Check, CircleHelp, History, Layers, LogOut, Megaphone, QrCode as QrIcon, Search, Settings, Signpost, Upload, Wrench } from "lucide-react";
 import { LoginPage } from "./pages/LoginPage";
 
 // Cada página vira um arquivo separado, baixado só quando é aberta: o carregamento inicial fica menor
@@ -19,6 +19,8 @@ import { QrPrintSheet, QrWithdrawModal } from "./components/QrCode";
 import { HistoryModal } from "./components/CalendarModals";
 import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { UniversalExportModal } from "./components/UniversalExportModal";
+import { UniversalImportModal } from "./components/UniversalImportModal";
 import { Modal } from "./components/ui";
 import { faqs, quickGuides } from "./data/helpContent";
 import { PreferencesProvider, resetToLoggedOutLook, usePreferences } from "./preferences";
@@ -126,12 +128,13 @@ function MaterialsMenu({ activeTo }: { activeTo?: string }) {
   );
 }
 
-/** Menu único do usuário (nome ▾): Histórico, QR de baixa, Importar lista, Configurações, Ajuda e Sair. */
+/** Menu único do usuário (nome ▾): Histórico, QR de baixa, Importar lista, Exportar dados, Configurações, Ajuda e Sair. */
 function UserMenu({
   user,
   onHistory,
   onQr,
   onImport,
+  onExport,
   onSettings,
   onHelp,
   onLogout,
@@ -140,6 +143,7 @@ function UserMenu({
   onHistory: () => void;
   onQr: () => void;
   onImport: () => void;
+  onExport: () => void;
   onSettings: () => void;
   onHelp: () => void;
   onLogout: () => void;
@@ -176,6 +180,9 @@ function UserMenu({
           </button>
           <button type="button" role="menuitem" className="user-menu-item" onClick={run(onImport)}>
             <Upload size={16} aria-hidden /> Importar lista
+          </button>
+          <button type="button" role="menuitem" className="user-menu-item" onClick={run(onExport)}>
+            <Download size={16} aria-hidden /> Exportar dados
           </button>
           <button type="button" role="menuitem" className="user-menu-item" onClick={run(onSettings)}>
             <Settings size={16} aria-hidden /> Configurações
@@ -321,6 +328,8 @@ function Protected({ path }: { path: string }) {
 function Shell({ path, user, logout }: { path: string; user: AppUser; logout: () => void }) {
   const [history, setHistory] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const [help, setHelp] = useState(false);
   const { prefs } = usePreferences();
@@ -378,16 +387,8 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const activeTo = inFleet ? "/plotagens" : activeSection ? `/${activeSection.slug}` : undefined;
   const compact = prefs.tabsLayout === "compact";
 
-  // O ImportModal vive no calendário (usa tipos, lojas e responsáveis de lá e recarrega a grade ao importar).
-  const openImport = () => {
-    try {
-      sessionStorage.setItem("calendar:open-import", "1");
-    } catch {
-      /* ignora */
-    }
-    if (!inCalendar) navigate("/calendario");
-    window.dispatchEvent(new Event("calendar:open-import"));
-  };
+  const openImport = () => setImportOpen(true);
+  const openExport = () => setExportOpen(true);
 
   const tab = (to: string, active: boolean, icon: ReactNode, label: string, extra = "") => (
     <a
@@ -443,6 +444,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
             onHistory={() => setHistory(true)}
             onQr={() => setQrOpen(true)}
             onImport={openImport}
+            onExport={openExport}
             onSettings={() => setSettings(true)}
             onHelp={() => setHelp(true)}
             onLogout={logout}
@@ -456,6 +458,8 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
       {help && <HelpModal onClose={() => setHelp(false)} />}
       {history && <HistoryModal onClose={() => setHistory(false)} />}
       {qrOpen && <QrWithdrawModal onClose={() => setQrOpen(false)} />}
+      {importOpen && <UniversalImportModal onClose={() => setImportOpen(false)} />}
+      {exportOpen && <UniversalExportModal onClose={() => setExportOpen(false)} />}
       {searching && <SearchModal anchorRef={searchBtnRef} onClose={() => setSearching(false)} />}
       {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </div>

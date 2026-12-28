@@ -1,5 +1,5 @@
 import { usePreferences } from "../preferences";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownUp, Car, ChevronDown, Plus, Search } from "lucide-react";
 import { api, type VehicleSummary } from "../api";
 import { ConditionBadge, CoverPhoto, EmptyState, ErrorState, Plate, Stat } from "../components/ui";
@@ -33,6 +33,12 @@ function compareVehicles(a: VehicleSummary, b: VehicleSummary, key: SortKey) {
 export function FleetPage({ initialId }: { initialId?: number }) {
   const { prefs } = usePreferences();
   const [vehicles, setVehicles, error, retry] = useCachedList<VehicleSummary>("vehicles", api.listVehicles);
+
+  useEffect(() => {
+    const refresh = () => retry();
+    window.addEventListener("inventory:refresh", refresh);
+    return () => window.removeEventListener("inventory:refresh", refresh);
+  }, [retry]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const [sort, setSort] = useState<SortKey>("plate");
