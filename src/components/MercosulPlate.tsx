@@ -18,24 +18,6 @@ function BrazilFlag() {
 }
 
 /**
- * Emblema compacto do Mercosul (arco com estrelas estilizadas) para o canto esquerdo da faixa azul.
- */
-function MercosulEmblem() {
-  return (
-    <span className="mp-mercosul" aria-hidden="true">
-      <svg className="mp-mercosul-icon" viewBox="0 0 20 14">
-        <path d="M2 11.5c4.5-3.2 11.5-3.2 16 0" fill="none" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
-        <circle cx="6.2" cy="5.2" r="1.05" fill="#ffffff" />
-        <circle cx="10" cy="3.6" r="1.1" fill="#ffffff" />
-        <circle cx="13.8" cy="5.2" r="1.05" fill="#ffffff" />
-        <circle cx="10" cy="7.2" r="1.05" fill="#ffffff" />
-      </svg>
-      <span className="mp-mercosul-text">MERCOSUL</span>
-    </span>
-  );
-}
-
-/**
  * QR quadrado discreto no canto superior esquerdo do corpo branco da placa Mercosul.
  */
 function PlateQrMark() {
@@ -74,13 +56,12 @@ export function MercosulPlate({
   return (
     <span className={`mp-plate mp-plate--${size} ${className}`.trim()} aria-label={`Placa ${normalized}`}>
       <span className="mp-band">
-        <MercosulEmblem />
+        <span className="mp-band-spacer" aria-hidden="true" />
         <span className="mp-country">BRASIL</span>
         <BrazilFlag />
       </span>
       <span className="mp-body">
         <PlateQrMark />
-        <span className="mp-br" aria-hidden="true">BR</span>
         <span className="mp-code">{normalized}</span>
       </span>
     </span>
