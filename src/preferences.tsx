@@ -6,7 +6,7 @@ import { api, type Preferences, type Theme } from "./api";
  * o navegador guarda um espelho em localStorage com a chave escopada pelo id do usuário, só para aplicar o tema antes
  * da primeira renderização (index.html tem o mesmo script) e abrir o app sem consulta extra a cada tela.
  */
-export const DEFAULT_PREFS: Preferences = { theme: "gradient", tabsLayout: "extended", itemSize: "large", autoFillName: true, calendarHiddenTypes: [] };
+export const DEFAULT_PREFS: Preferences = { theme: "gradient", tabsLayout: "extended", itemSize: "large", calendarWidth: "full", autoFillName: true, calendarHiddenTypes: [] };
 
 const LAST_USER_KEY = "revest:last-user";
 const prefsKey = (userId: number) => `revest:prefs:${userId}`;

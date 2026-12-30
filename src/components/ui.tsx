@@ -141,12 +141,14 @@ export function EmptyState({ icon, title, text, action }: { icon: ReactNode; tit
 export function Stat({
   num,
   label,
+  detail,
   alert,
   active,
   onClick,
 }: {
   num: number;
   label: string;
+  detail?: string;
   alert?: boolean;
   active?: boolean;
   onClick?: () => void;
@@ -156,6 +158,7 @@ export function Stat({
     <>
       <span className="stat-num">{num}</span>
       <span className="stat-label">{label}</span>
+      {detail && <span className="stat-detail">{detail}</span>}
       {active && <span className="stat-hint">Filtrando · clique para limpar</span>}
     </>
   );

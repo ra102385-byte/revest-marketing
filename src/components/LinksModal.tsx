@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CalendarDays, Car, Check, Copy, Download, ExternalLink, Printer, QrCode, Smartphone } from "lucide-react";
 import { usePwaInstallPrompt } from "../pwaInstall";
-import { printQrSheet, QrSvg, withdrawUrl } from "./QrCode";
+import { fleetQrSheet, fleetUrl, printQrSheet, QrSvg, withdrawQrSheet, withdrawUrl } from "./QrCode";
 import { useToast } from "./toast";
 import { Modal } from "./ui";
 
@@ -15,7 +15,7 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
 
   const origin = window.location.origin;
   const withdrawLink = withdrawUrl();
-  const fleetLink = `${origin}/frota.html`;
+  const fleetLink = fleetUrl();
   const calendarLink = `${origin}/calendario`;
 
   async function copy(key: CopyKey, url: string) {
@@ -37,7 +37,7 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="Links & QR Codes"
+      title="Links e QR Codes"
       subtitle="Acesso rápido, compartilhamento por QR Code e instalação como aplicativo"
       onClose={onClose}
       wide
@@ -51,7 +51,7 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
             </span>
             <div>
               <h3>QR de baixa</h3>
-              <p>Retirada rápida de Brindes e Consumíveis pelo celular, sem login.</p>
+              <p>Baixa de Brindes e Consumíveis pelo celular, sem login.</p>
             </div>
           </div>
 
@@ -59,18 +59,18 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
             <QrSvg text={withdrawLink} className="links-qr-code" />
           </div>
 
-          <code className="links-url">{withdrawLink}</code>
+          <code className="links-url" title={withdrawLink}>{withdrawLink}</code>
 
           <div className="links-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => copy("withdraw", withdrawLink)}>
-              {copiedKey === "withdraw" ? <Check size={16} /> : <Copy size={16} />}
+            <button type="button" className="btn btn-primary" onClick={() => copy("withdraw", withdrawLink)}>
+              {copiedKey === "withdraw" ? <Check size={15} /> : <Copy size={15} />}
               {copiedKey === "withdraw" ? "Copiado" : "Copiar link"}
             </button>
-            <a className="btn btn-ghost" href={withdrawLink} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={16} /> Abrir retirada
+            <a className="btn btn-primary" href={withdrawLink} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={15} /> Abrir
             </a>
-            <button type="button" className="btn btn-primary" onClick={printQrSheet}>
-              <Printer size={16} /> Imprimir QR
+            <button type="button" className="btn btn-primary" onClick={() => printQrSheet(withdrawQrSheet())}>
+              <Printer size={15} /> Imprimir QR
             </button>
           </div>
         </section>
@@ -83,7 +83,7 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
             </span>
             <div>
               <h3>QR de retirada de veículo</h3>
-              <p>Acesso direto ao módulo Controle de Frota para retirada e devolução.</p>
+              <p>Retirada e devolução de veículos sem login.</p>
             </div>
           </div>
 
@@ -91,20 +91,23 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
             <QrSvg text={fleetLink} className="links-qr-code" />
           </div>
 
-          <code className="links-url">{fleetLink}</code>
+          <code className="links-url" title={fleetLink}>{fleetLink}</code>
 
           <p className="links-note">
-            Ao abrir, selecione a unidade e toque no veículo para retirar ou devolver (não exige login; apenas a aba Admin pede autenticação).
+            Selecione a unidade e toque no veículo para retirar ou devolver.
           </p>
 
           <div className="links-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => copy("fleet", fleetLink)}>
-              {copiedKey === "fleet" ? <Check size={16} /> : <Copy size={16} />}
+            <button type="button" className="btn btn-primary" onClick={() => copy("fleet", fleetLink)}>
+              {copiedKey === "fleet" ? <Check size={15} /> : <Copy size={15} />}
               {copiedKey === "fleet" ? "Copiado" : "Copiar link"}
             </button>
             <a className="btn btn-primary" href={fleetLink} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={16} /> Abrir para retirada
+              <ExternalLink size={15} /> Abrir
             </a>
+            <button type="button" className="btn btn-primary" onClick={() => printQrSheet(fleetQrSheet())}>
+              <Printer size={15} /> Imprimir QR
+            </button>
           </div>
         </section>
 
@@ -120,27 +123,34 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <code className="links-url">{calendarLink}</code>
+          <code className="links-url" title={calendarLink}>{calendarLink}</code>
 
-          <div className="links-note">
-            <Smartphone size={14} className="links-note-icon" aria-hidden />
-            <span>
-              <strong>Android (Chrome):</strong> menu ⋮ → <em>Adicionar à tela inicial</em> ou <em>Instalar app</em>.{" "}
-              <strong>iPhone (Safari):</strong> <em>Compartilhar</em> → <em>Adicionar à Tela de Início</em>.
-            </span>
-          </div>
+          <ul className="links-install-list">
+            <li>
+              <Smartphone size={14} className="links-note-icon" aria-hidden />
+              <span>
+                <strong>Android (Chrome):</strong> Menu <code>⋮</code> → <em>Instalar app</em> (ou <em>Adicionar à tela inicial</em>).
+              </span>
+            </li>
+            <li>
+              <Smartphone size={14} className="links-note-icon" aria-hidden />
+              <span>
+                <strong>iPhone (Safari):</strong> <em>Compartilhar</em> → <em>Adicionar à Tela de Início</em>.
+              </span>
+            </li>
+          </ul>
 
           <div className="links-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => copy("calendar", calendarLink)}>
-              {copiedKey === "calendar" ? <Check size={16} /> : <Copy size={16} />}
+            <button type="button" className="btn btn-primary" onClick={() => copy("calendar", calendarLink)}>
+              {copiedKey === "calendar" ? <Check size={15} /> : <Copy size={15} />}
               {copiedKey === "calendar" ? "Copiado" : "Copiar link"}
             </button>
-            <a className="btn btn-ghost" href={calendarLink} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={16} /> Abrir
+            <a className="btn btn-primary" href={calendarLink} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={15} /> Abrir
             </a>
             {canInstall && (
               <button type="button" className="btn btn-primary" onClick={handleInstallCalendar}>
-                <Download size={16} /> Instalar app
+                <Download size={15} /> Instalar app
               </button>
             )}
             {isStandalone && (
@@ -149,35 +159,42 @@ export function LinksModal({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
-        {/* 4. App do Controle de Frota */}
+        {/* 4. App de Retirada de Veículos */}
         <section className="links-card">
           <div className="links-card-head">
             <span className="links-card-icon" aria-hidden>
               <Smartphone size={18} />
             </span>
             <div>
-              <h3>App do Controle de Frota</h3>
-              <p>Aplicativo dedicado da frota com suporte offline e instalação no celular.</p>
+              <h3>App de Retirada de Veículos</h3>
+              <p>App PWA de retirada e devolução de veículos, com suporte offline.</p>
             </div>
           </div>
 
-          <code className="links-url">{fleetLink}</code>
+          <code className="links-url" title={fleetLink}>{fleetLink}</code>
 
-          <div className="links-note">
-            <Smartphone size={14} className="links-note-icon" aria-hidden />
-            <span>
-              Ao abrir <code>/frota.html</code> no celular: toque em <strong>Instalar app</strong> no topo (Android/Chrome) ou em{" "}
-              <strong>Compartilhar → Adicionar à Tela de Início</strong> (iPhone/Safari).
-            </span>
-          </div>
+          <ul className="links-install-list">
+            <li>
+              <Smartphone size={14} className="links-note-icon" aria-hidden />
+              <span>
+                <strong>Android (Chrome):</strong> Menu <code>⋮</code> → <em>Instalar app</em> (ou <em>Adicionar à tela inicial</em>).
+              </span>
+            </li>
+            <li>
+              <Smartphone size={14} className="links-note-icon" aria-hidden />
+              <span>
+                <strong>iPhone (Safari):</strong> <em>Compartilhar</em> → <em>Adicionar à Tela de Início</em>.
+              </span>
+            </li>
+          </ul>
 
           <div className="links-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => copy("fleetApp", fleetLink)}>
-              {copiedKey === "fleetApp" ? <Check size={16} /> : <Copy size={16} />}
+            <button type="button" className="btn btn-primary" onClick={() => copy("fleetApp", fleetLink)}>
+              {copiedKey === "fleetApp" ? <Check size={15} /> : <Copy size={15} />}
               {copiedKey === "fleetApp" ? "Copiado" : "Copiar link"}
             </button>
             <a className="btn btn-primary" href={fleetLink} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={16} /> Abrir Controle de Frota
+              <ExternalLink size={15} /> Abrir
             </a>
           </div>
         </section>

@@ -87,8 +87,8 @@ export default function App() {
               <img src="/logos/revest-mark.png" alt="" />
             </div>
             <div className="rf-brand-text">
-              <span className="rf-brand-kicker">Revest Acabamentos</span>
-              <h1 className="rf-brand-title">Controle de Frota</h1>
+              <span className="rf-brand-kicker">Grupo Revest</span>
+              <h1 className="rf-brand-title">Retirada de Veículos</h1>
             </div>
           </div>
 

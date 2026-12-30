@@ -229,6 +229,8 @@ export const userPreferences = pgTable("user_preferences", {
   tabsLayout: text("tabs_layout").notNull().default("extended"),
   /** small | medium | large */
   itemSize: text("item_size").notNull().default("large"),
+  /** compact | medium | full */
+  calendarWidth: text("calendar_width").notNull().default("full"),
   autoFillName: boolean("auto_fill_name").notNull().default(true),
   /** Ids dos tipos de atividade ESCONDIDOS no calendário (olho fechado) por este usuário. */
   calendarHiddenTypes: jsonb("calendar_hidden_types").$type<CalendarTypeVisibility>().notNull().default([]),

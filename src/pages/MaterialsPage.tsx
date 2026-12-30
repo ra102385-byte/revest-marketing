@@ -32,6 +32,10 @@ const isLowStock = (m: MaterialSummary, cfg: SectionConfig) => !!cfg.lowStock &&
 const isOverdue = (m: MaterialSummary, overdueDays: number) => !!m.latestInspection && daysSince(m.latestInspection.inspectedAt) > overdueDays;
 /** Estado atual do item: nas abas com vistoria vem da vistoria mais recente. */
 const currentCondition = (m: MaterialSummary, cfg: SectionConfig) => (cfg.inspections ? m.latestInspection?.condition ?? null : m.condition);
+const isAttention = (m: MaterialSummary, cfg: SectionConfig) => {
+  const c = currentCondition(m, cfg);
+  return c === "regular" || c === "danificado";
+};
 
 const conditionOrder = (c: string) => MATERIAL_CONDITIONS.findIndex((x) => x.value === c);
 
@@ -71,6 +75,8 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
   const hasCategories = section.categories.length > 0;
   const { inspectionDays } = useAuth();
   const overdueDays = sectionInspectionDays(section, inspectionDays);
+  // Em abas com reservas e vistorias (Materiais de MKT), consolida vistorias em "Precisam de atenção" para manter 4 cards.
+  const consolidatesInspections = !!section.reservations && !!section.inspections;
   const base = `/${section.slug}`;
   const detail = useDetailRoute(base, base, initialId);
 
@@ -82,22 +88,34 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
 
   const stats = useMemo(() => {
     const list = items ?? [];
+    const attention = list.filter((m) => isAttention(m, section)).length;
+    const noInspection = list.filter((m) => !m.latestInspection).length;
+    const overdue = list.filter((m) => isOverdue(m, overdueDays)).length;
     return {
       units: list.reduce((s, m) => s + m.quantity, 0),
-      attention: list.filter((m) => {
-        const c = currentCondition(m, section);
-        return c === "regular" || c === "danificado";
-      }).length,
+      attention,
+      noInspection,
+      overdue,
+      attentionConsolidated: list.filter((m) => isAttention(m, section) || !m.latestInspection || isOverdue(m, overdueDays)).length,
       empty: list.filter((m) => m.quantity === 0).length,
       lowStock: list.filter((m) => isLowStock(m, section)).length,
       noPhoto: list.filter((m) => m.photoCount === 0).length,
       pending: list.filter((m) => !m.latestInspection || isOverdue(m, overdueDays)).length,
       // Materiais de MKT com reserva vencida (data final do evento passou) e retorno não confirmado.
       needReturn: list.filter((m) => m.needsReturn).length,
-      // Materiais de MKT reservados para algum evento e ainda não devolvidos (mesmo antes da data de retorno).
-      inEvents: list.filter((m) => m.reservedQty > 0).length,
+      // Materiais de MKT com reserva vigente hoje (startDate <= hoje && endDate >= hoje).
+      inEvents: list.filter((m) => m.inEventQty > 0).length,
     };
   }, [items, section, overdueDays]);
+
+  const attentionDetail = useMemo(() => {
+    if (!consolidatesInspections) return undefined;
+    const parts: string[] = [];
+    if (stats.attention > 0) parts.push(`${stats.attention} conservação`);
+    if (stats.noInspection > 0) parts.push(`${stats.noInspection} sem vistoria`);
+    if (stats.overdue > 0) parts.push(`${stats.overdue} +${overdueDays}d`);
+    return parts.length ? parts.join(" · ") : undefined;
+  }, [consolidatesInspections, stats.attention, stats.noInspection, stats.overdue, overdueDays]);
 
   const statusCounts = useMemo(() => {
     const c: Record<string, number> = { todos: items?.length ?? 0, sem_vistoria: 0, atrasada: 0 };
@@ -111,15 +129,14 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
 
   const matchesStat = (m: MaterialSummary, f: StatFilter) => {
     if (f === "attention") {
-      const c = currentCondition(m, section);
-      return c === "regular" || c === "danificado";
+      return consolidatesInspections ? isAttention(m, section) || !m.latestInspection || isOverdue(m, overdueDays) : isAttention(m, section);
     }
     if (f === "empty") return m.quantity === 0;
     if (f === "lowStock") return isLowStock(m, section);
     if (f === "noPhoto") return m.photoCount === 0;
     if (f === "pending") return !m.latestInspection || isOverdue(m, overdueDays);
     if (f === "needReturn") return m.needsReturn;
-    return m.reservedQty > 0;
+    return m.inEventQty > 0;
   };
   /** Clicar no contador filtra só os itens contados; clicar de novo volta ao normal. */
   const toggleStat = (f: StatFilter) => {
@@ -180,14 +197,20 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
             <Stat num={stats.units} label="Unidades no total" />
           )}
           {section.condition ? (
-            <Stat num={stats.attention} label="Precisam de atenção" alert={stats.attention > 0} active={statFilter === "attention"} onClick={() => toggleStat("attention")} />
+            <Stat
+              num={consolidatesInspections ? stats.attentionConsolidated : stats.attention}
+              label="Precisam de atenção"
+              detail={attentionDetail}
+              alert={(consolidatesInspections ? stats.attentionConsolidated : stats.attention) > 0}
+              active={statFilter === "attention"}
+              onClick={() => toggleStat("attention")}
+            />
           ) : (
             <Stat num={stats.empty} label="Sem estoque" alert={stats.empty > 0} active={statFilter === "empty"} onClick={() => toggleStat("empty")} />
           )}
-          {section.reservations && (
+          {section.reservations ? (
             <Stat num={stats.needReturn} label="Precisam retornar" alert={stats.needReturn > 0} active={statFilter === "needReturn"} onClick={() => toggleStat("needReturn")} />
-          )}
-          {section.inspections ? (
+          ) : section.inspections ? (
             <Stat
               num={stats.pending}
               label={`Sem vistoria ou +${overdueDays}d`}
@@ -195,11 +218,11 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
               active={statFilter === "pending"}
               onClick={() => toggleStat("pending")}
             />
-          ) : !section.reservations && section.lowStock ? (
+          ) : section.lowStock ? (
             <Stat num={stats.lowStock} label="Baixo estoque" alert={stats.lowStock > 0} active={statFilter === "lowStock"} onClick={() => toggleStat("lowStock")} />
-          ) : !section.reservations ? (
+          ) : (
             <Stat num={stats.noPhoto} label="Sem foto" alert={stats.noPhoto > 0} active={statFilter === "noPhoto"} onClick={() => toggleStat("noPhoto")} />
-          ) : null}
+          )}
         </div>
       </section>
 
@@ -365,7 +388,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
             // O modal confirma as contagens reais (fotos enviadas etc.) ao carregar o detalhe.
             setItems((cur) =>
               cur
-                ? [...cur, { ...m, photoCount: 0, coverPhotoIds: [], reservedQty: 0, needsReturn: false, inspectionCount: 0, latestInspection: null }]
+                ? [...cur, { ...m, photoCount: 0, coverPhotoIds: [], reservedQty: 0, inEventQty: 0, needsReturn: false, inspectionCount: 0, latestInspection: null }]
                 : cur,
             );
             detail.open(m.id);

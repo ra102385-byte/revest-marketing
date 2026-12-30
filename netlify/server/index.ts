@@ -1035,13 +1035,14 @@ app.get("/materials", async (c) => {
     }
   }
 
-  // Abas com reserva (Materiais de MKT): quanto está reservado e se há retorno atrasado.
-  const reservedByMaterial = new Map<number, { qty: number; needsReturn: boolean }>();
+  // Abas com reserva (Materiais de MKT): quanto está reservado, quanto está em evento hoje e se há retorno atrasado.
+  const reservedByMaterial = new Map<number, { qty: number; inEventQty: number; needsReturn: boolean }>();
   if (activeReservations.length) {
     const today = todayBr();
     for (const r of activeReservations) {
-      const cur = reservedByMaterial.get(r.materialId) ?? { qty: 0, needsReturn: false };
+      const cur = reservedByMaterial.get(r.materialId) ?? { qty: 0, inEventQty: 0, needsReturn: false };
       cur.qty += r.quantity;
+      if (r.startDate <= today && r.endDate >= today) cur.inEventQty += r.quantity;
       cur.needsReturn ||= r.endDate < today;
       reservedByMaterial.set(r.materialId, cur);
     }
@@ -1056,6 +1057,7 @@ app.get("/materials", async (c) => {
       return {
         ...m,
         reservedQty: reserved?.qty ?? 0,
+        inEventQty: reserved?.inEventQty ?? 0,
         needsReturn: reserved?.needsReturn ?? false,
         photoCount: ids.length,
         coverPhotoIds: ids.slice(0, 4),

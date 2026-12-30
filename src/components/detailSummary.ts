@@ -1,4 +1,5 @@
 import type { MaterialDetail, MaterialSummary, VehicleDetail, VehicleSummary } from "../api";
+import { todayYmd } from "../calendar-lib";
 
 /**
  * Converte o detalhe de um item (GET /api/vehicles/:id, /api/materials/:id) no formato da listagem, para o modal
@@ -23,12 +24,14 @@ export function vehicleSummary(d: VehicleDetail): VehicleSummary {
 export function materialSummary(d: MaterialDetail): MaterialSummary {
   const { photos, inspections = [], reservations = [], ...material } = d;
   const latest = inspections[0];
+  const today = todayYmd();
   const active = reservations.filter((r) => r.status === "reservado");
   return {
     ...material,
     photoCount: photos.length,
     coverPhotoIds: photos.slice(0, 4).map((p) => p.id),
     reservedQty: active.reduce((n, r) => n + r.quantity, 0),
+    inEventQty: active.filter((r) => r.startDate <= today && r.endDate >= today).reduce((n, r) => n + r.quantity, 0),
     needsReturn: active.some((r) => r.needsReturn),
     inspectionCount: inspections.length,
     latestInspection: latest ? { id: latest.id, condition: latest.condition, inspectedAt: latest.inspectedAt, photoCount: latest.photos.length } : null,

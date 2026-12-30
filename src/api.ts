@@ -56,8 +56,9 @@ export type Material = {
 export type MaterialSummary = Material & {
   photoCount: number;
   coverPhotoIds: number[];
-  /** Só em Materiais de MKT: quantidade reservada para eventos e se há retorno atrasado. */
+  /** Só em Materiais de MKT: quantidade reservada para eventos, em evento hoje e se há retorno atrasado. */
   reservedQty: number;
+  inEventQty: number;
   needsReturn: boolean;
   /** Só nas abas com vistoria (Comunicação visual). */
   inspectionCount: number;
@@ -124,7 +125,8 @@ export type UserInput = { name: string; username: string; password?: string; rol
 export type Theme = "gradient" | "cream" | "white" | "dark";
 export type TabsLayout = "extended" | "compact";
 export type ItemSize = "small" | "medium" | "large";
-export type Preferences = { theme: Theme; tabsLayout: TabsLayout; itemSize: ItemSize; autoFillName: boolean; calendarHiddenTypes: number[] };
+export type CalendarWidth = "compact" | "medium" | "full";
+export type Preferences = { theme: Theme; tabsLayout: TabsLayout; itemSize: ItemSize; calendarWidth: CalendarWidth; autoFillName: boolean; calendarHiddenTypes: number[] };
 
 export type NotificationSections = {
   includeEvents: boolean;

@@ -4,6 +4,7 @@ import { EmptyState, ErrorState, Field, Modal } from "../components/ui";
 import { useConfirm } from "../components/confirm";
 import { useToast } from "../components/toast";
 import { collator } from "../lib";
+import { usePreferences } from "../preferences";
 import { loadSuppliers, mergePayload, parsePayload, saveSuppliers, SEED, type Supplier, type SupplierCategory, type SuppliersPayload } from "../suppliers";
 
 const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -19,6 +20,7 @@ const queryFromUrl = () => new URLSearchParams(window.location.search).get("q") 
 type Dialog = { kind: "form"; item?: Supplier } | { kind: "categories" } | null;
 
 export function SuppliersPage() {
+  const { prefs } = usePreferences();
   const toast = useToast();
   const ask = useConfirm();
   const [initial] = useState(() => {
@@ -142,7 +144,7 @@ export function SuppliersPage() {
       {list.length === 0 ? (
         <EmptyState icon={<Building2 size={28} />} title="Nenhum fornecedor encontrado" text="Ajuste a busca ou os filtros, ou cadastre um novo fornecedor." />
       ) : (
-        <div className={view === "grid" ? "grid" : "sup-list"}>
+        <div className={view === "grid" ? `grid grid-${prefs.itemSize}` : `sup-list sup-list-${prefs.itemSize}`}>
           {list.map((s) => {
             const c = cats.get(s.categoryId);
             return (

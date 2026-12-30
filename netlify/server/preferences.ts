@@ -8,13 +8,15 @@ import { currentUser, type Env } from "./auth.ts";
 export const THEMES = ["gradient", "cream", "white", "dark"] as const;
 export const TAB_LAYOUTS = ["extended", "compact"] as const;
 export const ITEM_SIZES = ["small", "medium", "large"] as const;
+export const CALENDAR_WIDTHS = ["compact", "medium", "full"] as const;
 
-export const DEFAULT_PREFS = { theme: "gradient", tabsLayout: "extended", itemSize: "large", autoFillName: true } as const;
+export const DEFAULT_PREFS = { theme: "gradient", tabsLayout: "extended", itemSize: "large", calendarWidth: "full", autoFillName: true } as const;
 
 const out = (r: Partial<typeof userPreferences.$inferSelect> | undefined) => ({
   theme: r?.theme ?? DEFAULT_PREFS.theme,
   tabsLayout: r?.tabsLayout ?? DEFAULT_PREFS.tabsLayout,
   itemSize: r?.itemSize ?? DEFAULT_PREFS.itemSize,
+  calendarWidth: r?.calendarWidth ?? DEFAULT_PREFS.calendarWidth,
   autoFillName: r?.autoFillName ?? DEFAULT_PREFS.autoFillName,
   calendarHiddenTypes: r?.calendarHiddenTypes ?? [],
 });
@@ -40,6 +42,10 @@ export function preferencesRoutes(app: Hono<Env>) {
     if (body.itemSize !== undefined) {
       if (!(ITEM_SIZES as readonly string[]).includes(body.itemSize)) return c.json({ error: "Tamanho de item inválido." }, 400);
       set.itemSize = body.itemSize;
+    }
+    if (body.calendarWidth !== undefined) {
+      if (!(CALENDAR_WIDTHS as readonly string[]).includes(body.calendarWidth)) return c.json({ error: "Largura do calendário inválida." }, 400);
+      set.calendarWidth = body.calendarWidth;
     }
     if (body.autoFillName !== undefined) {
       if (typeof body.autoFillName !== "boolean") return c.json({ error: "Valor inválido para preenchimento automático." }, 400);

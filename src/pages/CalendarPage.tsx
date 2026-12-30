@@ -123,6 +123,7 @@ export function CalendarPage() {
   const hidden = prefs.calendarHiddenTypes;
   // Compacto: gaveta "Categorias" + "Filtrar". Estendido (padrão): sidebar "Atividades" + filtros visíveis.
   const compact = prefs.tabsLayout === "compact";
+  const calSize = prefs.calendarWidth;
   const [storeFilter, setStoreFilter] = useState<string[]>([]);
   const [personFilter, setPersonFilter] = useState<string[]>([]);
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -563,7 +564,7 @@ export function CalendarPage() {
   const listDays = grid.filter((d) => d.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, "0")}`));
 
   return (
-    <div className="cal">
+    <div className={`cal cal-size-${calSize}`}>
       <header className="cal-head">
         <div className="cal-title">
           <span className="cal-icon">

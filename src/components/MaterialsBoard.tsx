@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { AlertTriangle, CalendarClock, MapPin, Undo2 } from "lucide-react";
 import { api, type BoardData, type BoardItem, type Reservation } from "../api";
-import { brDate } from "../calendar-lib";
+import { brDate, todayYmd } from "../calendar-lib";
 import { categoryLabel, collator } from "../lib";
 import { ItemThumb } from "./ItemPicker";
 import { ReservationModal } from "./ReservationModal";
@@ -9,15 +9,15 @@ import { useToast } from "./toast";
 import { Modal } from "./ui";
 import { useConfirm } from "./confirm";
 
-type Col = "disponivel" | "em_evento" | "desmontar";
+type Col = "disponivel" | "reservados" | "em_evento" | "desmontar";
 type Drag = { kind: "item" | "reservation"; id: number };
 
 const CAT_COLORS = ["#2563eb", "#f59e0b", "#16a34a", "#8b5cf6", "#ef4444", "#ec4899", "#64748b"];
 
 /**
  * Controle de Materiais (Materiais de MKT) dentro do Calendário. O status vem das reservas:
- * Disponível = material com saldo · Em evento = reserva aberta dentro do prazo · Desmontar / Retornar = reserva vencida.
- * Reservar (botão ou arrastar para "Em evento") escolhe/cria o evento; retornar (botão ou arrastar para "Disponível") devolve ao estoque.
+ * Disponível = material com saldo · Reservados = reserva futura (startDate > hoje) · Em evento = reserva vigente hoje · Desmontar / Retornar = reserva vencida.
+ * Reservar (botão ou arrastar para "Reservados"/"Em evento") escolhe/cria o evento; retornar (botão ou arrastar para "Disponível") devolve ao estoque.
  */
 export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[]; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
@@ -52,10 +52,12 @@ export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[
 
   const passes = (i: BoardItem | undefined) => !!i && (!cat || i.category === cat) && (!loc || i.location === loc);
 
+  const today = todayYmd();
   const available = (data?.items ?? []).filter((i) => i.quantity > 0 && passes(i));
   const active = (data?.reservations ?? []).filter((r) => passes(itemById.get(r.materialId)));
-  const inEvent = active.filter((r) => !r.needsReturn);
-  const toReturn = active.filter((r) => r.needsReturn);
+  const reserved = active.filter((r) => r.startDate > today);
+  const inEvent = active.filter((r) => r.startDate <= today && r.endDate >= today);
+  const toReturn = active.filter((r) => r.endDate < today);
 
   async function confirmReturn(r: Reservation) {
     const item = itemById.get(r.materialId);
@@ -83,7 +85,7 @@ export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[
     if (d.kind === "reservation" && col === "disponivel") {
       const r = data?.reservations.find((x) => x.id === d!.id);
       if (r) confirmReturn(r);
-    } else if (d.kind === "item" && col !== "disponivel") {
+    } else if (d.kind === "item" && (col === "reservados" || col === "em_evento")) {
       const item = itemById.get(d.id);
       if (item) setReserving(item);
     }
@@ -137,7 +139,7 @@ export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[
   return (
     <>
     {/* Esc/clique fora fecha só o modal de cima: enquanto a reserva está aberta, o quadro não fecha. */}
-    <Modal title="Controle de Materiais" subtitle="Materiais de MKT — disponíveis, em evento e a retornar" onClose={() => !reserving && onClose()} wide="xl">
+    <Modal title="Controle de Materiais" subtitle="Materiais de MKT — disponíveis, reservados, em evento e a retornar" onClose={() => !reserving && onClose()} wide="xl">
       {error && <p className="form-error">{error}</p>}
       {!data && !error && <div className="detail-skeleton skeleton" />}
       {data && (
@@ -166,7 +168,7 @@ export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[
                   </button>
                 ))}
               </div>
-              <p className="muted board-tip">Arraste um card para mover: soltar um material em “Em evento” reserva para um evento; soltar uma reserva em “Disponível” registra o retorno.</p>
+              <p className="muted board-tip">Arraste um card para mover: soltar um material em “Reservados” ou “Em evento” reserva para um evento; soltar uma reserva de “Reservados” ou “Em evento” em “Disponível” registra o retorno.</p>
             </div>
 
             <div className="board-cols">
@@ -192,6 +194,7 @@ export function MaterialsBoard({ stores, onClose, onChanged }: { stores: string[
                   </article>
                 )),
               )}
+              {column("reservados", "Reservados", "#2563eb", reserved.length, "Nenhuma reserva futura no momento.", reserved.map(resCard))}
               {column("em_evento", "Em evento", "#f59e0b", inEvent.length, "Nada em evento no momento.", inEvent.map(resCard))}
               {column("desmontar", "Desmontar / Retornar", "#ef4444", toReturn.length, "Nada para desmontar ou retornar.", toReturn.map(resCard))}
             </div>

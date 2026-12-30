@@ -1,6 +1,6 @@
 import { useImperativeHandle, useState } from "react";
-import { Check, Image as ImageIcon, LayoutGrid, List, Rows3 } from "lucide-react";
-import type { ItemSize, TabsLayout, Theme } from "../../api";
+import { Check, Image as ImageIcon, List, Maximize2, Minimize2, RectangleHorizontal, Rows3 } from "lucide-react";
+import type { CalendarWidth, ItemSize, TabsLayout, Theme } from "../../api";
 import { DEFAULT_PREFS, usePreferences } from "../../preferences";
 import { useToast } from "../toast";
 import { useConfirm } from "../confirm";
@@ -17,6 +17,11 @@ const SIZES: { value: ItemSize; label: string; hint: string; icon: React.ReactNo
   { value: "medium", label: "Ícones médios", hint: "Formato intermediário", icon: <Rows3 size={20} /> },
   { value: "large", label: "Ícones grandes", hint: "Card com capa em destaque", icon: <ImageIcon size={20} /> },
 ];
+const CALENDAR_WIDTHS: { value: CalendarWidth; label: string; hint: string; icon: React.ReactNode }[] = [
+  { value: "compact", label: "Compacto", hint: "Centralizado e mais focado", icon: <Minimize2 size={20} /> },
+  { value: "medium", label: "Médio", hint: "Largura intermediária centralizada", icon: <RectangleHorizontal size={20} /> },
+  { value: "full", label: "Tela cheia", hint: "Ocupa toda a largura disponível", icon: <Maximize2 size={20} /> },
+];
 
 /** Preferências pessoais: tudo daqui vale só para a conta logada (user_preferences). */
 export function PreferencesTab({ ref, onBusy }: TabProps) {
@@ -26,6 +31,7 @@ export function PreferencesTab({ ref, onBusy }: TabProps) {
   const [theme, setTheme] = useState<Theme>(prefs.theme);
   const [layout, setLayout] = useState<TabsLayout>(prefs.tabsLayout);
   const [size, setSize] = useState<ItemSize>(prefs.itemSize);
+  const [calendarWidth, setCalendarWidth] = useState<CalendarWidth>(prefs.calendarWidth);
   const [autoFill, setAutoFill] = useState(prefs.autoFillName);
 
   useImperativeHandle(ref, () => ({
@@ -34,11 +40,12 @@ export function PreferencesTab({ ref, onBusy }: TabProps) {
       theme !== prefs.theme ||
       layout !== prefs.tabsLayout ||
       size !== prefs.itemSize ||
+      calendarWidth !== prefs.calendarWidth ||
       autoFill !== prefs.autoFillName,
     async save() {
       onBusy(true);
       try {
-        await save({ theme, tabsLayout: layout, itemSize: size, autoFillName: autoFill });
+        await save({ theme, tabsLayout: layout, itemSize: size, calendarWidth, autoFillName: autoFill });
         toast("Preferências salvas.");
         return true;
       } catch (err) {
@@ -63,6 +70,7 @@ export function PreferencesTab({ ref, onBusy }: TabProps) {
       setTheme(DEFAULT_PREFS.theme);
       setLayout(DEFAULT_PREFS.tabsLayout);
       setSize(DEFAULT_PREFS.itemSize);
+      setCalendarWidth(DEFAULT_PREFS.calendarWidth);
       setAutoFill(DEFAULT_PREFS.autoFillName);
       toast("Preferências restauradas para o padrão.");
     } catch (err) {
@@ -130,6 +138,24 @@ export function PreferencesTab({ ref, onBusy }: TabProps) {
                 <b>
                   {o.label}
                   {o.value === "large" ? " (padrão)" : ""}
+                </b>
+                <small>{o.hint}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="st-block">
+        <h3 className="st-h">Largura / tamanho do Calendário</h3>
+        <div className="st-seg" role="radiogroup" aria-label="Largura do Calendário">
+          {CALENDAR_WIDTHS.map((o) => (
+            <button key={o.value} type="button" role="radio" aria-checked={calendarWidth === o.value} className={`st-seg-btn ${calendarWidth === o.value ? "is-on" : ""}`} onClick={() => setCalendarWidth(o.value)}>
+              {o.icon}
+              <span className="st-opt-text">
+                <b>
+                  {o.label}
+                  {o.value === "full" ? " (padrão)" : ""}
                 </b>
                 <small>{o.hint}</small>
               </span>

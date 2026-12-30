@@ -1,9 +1,11 @@
-const CACHE_NAME = "frota-shell-v1";
+const CACHE_NAME = "frota-shell-v2";
 const SHELL_ASSETS = [
   "/frota.html",
   "/frota.webmanifest",
-  "/icons/frota-192.png",
-  "/icons/frota-512.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+  "/favicon.png",
   "/logos/revest-mark.png",
 ];
 
@@ -32,6 +34,10 @@ self.addEventListener("activate", (event) => {
 function isStaticAsset(pathname) {
   return (
     pathname === "/frota.webmanifest" ||
+    pathname === "/icon-192.png" ||
+    pathname === "/icon-512.png" ||
+    pathname === "/apple-touch-icon.png" ||
+    pathname === "/favicon.png" ||
     pathname.startsWith("/assets/") ||
     pathname.startsWith("/icons/") ||
     pathname.startsWith("/logos/")
