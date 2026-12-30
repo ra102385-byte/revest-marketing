@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CalendarClock, CalendarPlus, ClipboardCheck, ImagePlus, MapPin } from "lucide-react";
 import { api, type InspectionPhoto, type MaterialDetail, type MaterialInspection, type MaterialPhoto, type MaterialSummary, type Movement, type Reservation } from "../api";
+import { useAuth } from "../auth";
 import { ConditionBadge } from "./ui";
 import { AddMaterialPhotosModal, MaterialForm } from "./MaterialForm";
 import { AddInspectionPhotosModal, MaterialInspectionForm } from "./MaterialInspectionForm";
@@ -23,7 +24,7 @@ import {
   materialPhotoOriginalUrl,
   isLowStockItem,
   materialPhotoUrl,
-  OVERDUE_DAYS,
+  sectionInspectionDays,
   type SectionConfig,
 } from "../lib";
 
@@ -179,11 +180,12 @@ export function MaterialDetailModal({
     }
   }
 
+  const { inspectionDays } = useAuth();
   const hasInspections = section.inspections;
   const inspections = material?.inspections ?? [];
   const latest = inspections[0];
   const gallery = inspections.find((i) => i.id === galleryId) ?? null;
-  const overdue = !!latest && daysSince(latest.inspectedAt) > OVERDUE_DAYS;
+  const overdue = !!latest && daysSince(latest.inspectedAt) > sectionInspectionDays(section, inspectionDays);
   const reservations = material?.reservations ?? [];
   const activeReservations = reservations.filter((r) => r.status === "reservado");
   const reservedQty = activeReservations.reduce((n, r) => n + r.quantity, 0);

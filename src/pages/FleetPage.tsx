@@ -2,13 +2,14 @@ import { usePreferences } from "../preferences";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownUp, Car, ChevronDown, Plus, Search } from "lucide-react";
 import { api, type VehicleSummary } from "../api";
+import { useAuth } from "../auth";
 import { ConditionBadge, CoverPhoto, EmptyState, ErrorState, Plate, Stat } from "../components/ui";
 import { VehicleForm } from "../components/VehicleForm";
 import { VehicleDetailModal } from "../components/VehicleDetailModal";
 import { useCachedList } from "../components/useCachedList";
 import { useDetailRoute } from "../components/DetailModal";
 import { useToast } from "../components/toast";
-import { CONDITIONS, daysSince, OVERDUE_DAYS, photoUrl, relativeDays, vehiclePhotoUrl, type Condition } from "../lib";
+import { CONDITIONS, daysSince, photoUrl, relativeDays, sectionInspectionDays, vehiclePhotoUrl, type Condition } from "../lib";
 
 type Filter = "todos" | Condition | "sem_vistoria" | "atrasada";
 type SortKey = "plate" | "model" | "unit";
@@ -46,9 +47,11 @@ export function FleetPage({ initialId }: { initialId?: number }) {
   const [statFilter, setStatFilter] = useState<"attention" | "pending" | null>(null);
   const [creating, setCreating] = useState(false);
   const toast = useToast();
+  const { inspectionDays } = useAuth();
+  const overdueDays = sectionInspectionDays("plotagens", inspectionDays);
   const detail = useDetailRoute("/veiculos", "/plotagens", initialId);
 
-  const isOverdue = (v: VehicleSummary) => !!v.latestInspection && daysSince(v.latestInspection.inspectedAt) > OVERDUE_DAYS;
+  const isOverdue = (v: VehicleSummary) => !!v.latestInspection && daysSince(v.latestInspection.inspectedAt) > overdueDays;
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { todos: vehicles?.length ?? 0, sem_vistoria: 0, atrasada: 0 };
@@ -71,7 +74,7 @@ export function FleetPage({ initialId }: { initialId?: number }) {
       if (filter === "atrasada") return isOverdue(v);
       return v.latestInspection?.condition === filter;
     }).sort((a, b) => compareVehicles(a, b, sort));
-  }, [vehicles, query, filter, statFilter, sort]);
+  }, [vehicles, query, filter, statFilter, sort, overdueDays]);
 
   const attention = (counts.danificado ?? 0) + (counts.regular ?? 0);
   const pending = counts.sem_vistoria + counts.atrasada;
@@ -83,7 +86,7 @@ export function FleetPage({ initialId }: { initialId?: number }) {
     { value: "todos", label: "Todos" },
     ...CONDITIONS.map((c) => ({ value: c.value as Filter, label: c.label })),
     { value: "sem_vistoria", label: "Sem vistoria" },
-    { value: "atrasada", label: `Vistoria +${OVERDUE_DAYS} dias` },
+    { value: "atrasada", label: `Vistoria +${overdueDays} dias` },
   ];
 
   return (

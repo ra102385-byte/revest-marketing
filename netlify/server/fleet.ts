@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
-import { and, asc, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { db } from "../../db/index.ts";
-import { auditLog, fleetDrivers, fleetTrips, fleetVehicleState, vehicles } from "../../db/schema.ts";
+import { auditLog, fleetDrivers, fleetTrips, fleetVehicleState, inspections, photos, vehiclePhotos, vehicles } from "../../db/schema.ts";
 import { requireAdmin, str, type Env } from "./auth.ts";
 
 /**
@@ -50,11 +50,31 @@ async function audit(c: Context<Env>, action: string, vehicleId: number, changes
   }
 }
 
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, "\\$&");
+
 /** Filtros comuns do histórico e da exportação. Datas AAAA-MM-DD no horário de Brasília. */
-function tripFilters(c: Context<Env>) {
+function tripFilters(c: Context<Env>): { where: SQL | undefined; error?: string } {
   const where: SQL[] = [];
   const unit = c.req.query("unit");
   if (unit !== undefined) where.push(eq(fleetTrips.unit, unit));
+
+  const vehicleRaw = c.req.query("vehicleId");
+  if (vehicleRaw !== undefined && vehicleRaw !== "") {
+    const vehicleId = toId(vehicleRaw);
+    if (!vehicleId) return { where: undefined, error: "Veículo inválido para filtro." };
+    where.push(eq(fleetTrips.vehicleId, vehicleId));
+  }
+
+  const status = c.req.query("status");
+  if (status === "open" || status === "closed") {
+    where.push(eq(fleetTrips.status, status));
+  }
+
+  const search = str(c.req.query("q") ?? c.req.query("destination") ?? "", 120);
+  if (search) {
+    where.push(ilike(fleetTrips.destination, `%${escapeLike(search)}%`));
+  }
+
   const day = (name: string) => {
     const v = c.req.query(name) ?? "";
     const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00-03:00`) : null;
@@ -62,34 +82,113 @@ function tripFilters(c: Context<Env>) {
   };
   const from = day("from");
   const to = day("to");
+  if (from && to && from > to) {
+    return { where: undefined, error: "A data inicial não pode ser maior que a data final." };
+  }
   if (from) where.push(gte(fleetTrips.startedAt, from));
   if (to) where.push(lt(fleetTrips.startedAt, new Date(to.getTime() + 86_400_000)));
-  return where.length ? and(...where) : undefined;
+  return { where: where.length ? and(...where) : undefined };
 }
 
 export function fleetRoutes(app: Hono<Env>) {
   /* ---------- Leitura (pública) ---------- */
 
   app.get("/fleet/units", async (c) => {
-    const rows = await db.selectDistinct({ unit: vehicles.unit }).from(vehicles);
+    const includeHidden = c.req.query("includeHidden") === "1" && c.get("user")?.role === "admin";
+    const rows = includeHidden
+      ? await db.selectDistinct({ unit: vehicles.unit }).from(vehicles)
+      : await db
+          .selectDistinct({ unit: vehicles.unit })
+          .from(vehicles)
+          .leftJoin(fleetVehicleState, eq(fleetVehicleState.vehicleId, vehicles.id))
+          .where(sql`coalesce(${fleetVehicleState.hiddenInFleet}, false) = false`);
     return c.json(rows.map((r) => r.unit).sort((a, b) => a.localeCompare(b, "pt-BR")));
   });
 
-  // Só o necessário para o painel: nada de observações ou fotos do cadastro.
+  // Dados do painel: inclui capa e contagem de fotos, sem observações internas do cadastro.
+  // Apenas Admin autenticado pode solicitar veículos ocultos via includeHidden=1.
   app.get("/fleet/vehicles", async (c) => {
     const unit = c.req.query("unit");
+    const includeHidden = c.req.query("includeHidden") === "1" && c.get("user")?.role === "admin";
+    const where: SQL[] = [];
+    if (unit !== undefined) where.push(eq(vehicles.unit, unit));
+    if (!includeHidden) where.push(sql`coalesce(${fleetVehicleState.hiddenInFleet}, false) = false`);
     const list = await db
-      .select({ id: vehicles.id, plate: vehicles.plate, model: vehicles.model, unit: vehicles.unit, currentKm: fleetVehicleState.currentKm })
+      .select({
+        id: vehicles.id,
+        plate: vehicles.plate,
+        model: vehicles.model,
+        unit: vehicles.unit,
+        currentKm: fleetVehicleState.currentKm,
+        hiddenInFleet: fleetVehicleState.hiddenInFleet,
+      })
       .from(vehicles)
       .leftJoin(fleetVehicleState, eq(fleetVehicleState.vehicleId, vehicles.id))
-      .where(unit === undefined ? undefined : eq(vehicles.unit, unit))
+      .where(where.length ? and(...where) : undefined)
       .orderBy(vehicles.model, vehicles.plate);
-    const open = list.length
-      ? await db.select().from(fleetTrips).where(and(eq(fleetTrips.status, "open"), inArray(fleetTrips.vehicleId, list.map((v) => v.id))))
-      : [];
+    const ids = list.map((v) => v.id);
+    const [open, closedRows, baseRows, legacyRows] = ids.length
+      ? await Promise.all([
+          db.select().from(fleetTrips).where(and(eq(fleetTrips.status, "open"), inArray(fleetTrips.vehicleId, ids))),
+          // Viagem encerrada mais recente de cada veículo para exibir no card do painel.
+          db
+            .selectDistinctOn([fleetTrips.vehicleId], {
+              vehicleId: fleetTrips.vehicleId,
+              driverName: fleetTrips.driverName,
+              destination: fleetTrips.destination,
+              endedAt: fleetTrips.endedAt,
+              endKm: fleetTrips.endKm,
+              kmDriven: fleetTrips.kmDriven,
+            })
+            .from(fleetTrips)
+            .where(and(eq(fleetTrips.status, "closed"), inArray(fleetTrips.vehicleId, ids)))
+            .orderBy(fleetTrips.vehicleId, desc(fleetTrips.endedAt), desc(fleetTrips.id)),
+          // Fotos "base" do veículo: a primeira (por ordem de capa) é a capa do card.
+          db
+            .select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id })
+            .from(vehiclePhotos)
+            .where(inArray(vehiclePhotos.vehicleId, ids))
+            .orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id),
+          // Veículos antigos sem foto base usam provisoriamente a foto mais antiga de vistoria.
+          db
+            .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int`, n: sql<number>`count(*)::int` })
+            .from(photos)
+            .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+            .where(inArray(inspections.vehicleId, ids))
+            .groupBy(inspections.vehicleId),
+        ])
+      : [[], [], [], []];
     const byVehicle = new Map(open.map((t) => [t.vehicleId, t]));
+    const lastByVehicle = new Map(
+      closedRows.map((t) => [
+        t.vehicleId,
+        {
+          driverName: t.driverName,
+          destination: t.destination,
+          endedAt: t.endedAt,
+          endKm: t.endKm,
+          kmDriven: t.kmDriven,
+        },
+      ]),
+    );
+    const baseByVehicle = new Map<number, number[]>();
+    for (const p of baseRows) baseByVehicle.set(p.vehicleId, [...(baseByVehicle.get(p.vehicleId) ?? []), p.id]);
+    const legacyByVehicle = new Map(legacyRows.map((p) => [p.vehicleId, p]));
     return c.json(
-      list.map((v) => ({ ...v, currentKm: v.currentKm ?? 0, status: byVehicle.has(v.id) ? "in_use" : "available", activeTrip: byVehicle.get(v.id) ?? null })),
+      list.map((v) => {
+        const base = baseByVehicle.get(v.id);
+        const legacy = legacyByVehicle.get(v.id);
+        return {
+          ...v,
+          currentKm: v.currentKm ?? 0,
+          hiddenInFleet: Boolean(v.hiddenInFleet),
+          status: byVehicle.has(v.id) ? "in_use" : "available",
+          activeTrip: byVehicle.get(v.id) ?? null,
+          lastTrip: lastByVehicle.get(v.id) ?? null,
+          coverPhoto: base?.length ? { kind: "base" as const, id: base[0] } : legacy ? { kind: "inspection" as const, id: legacy.id } : null,
+          photoCount: base?.length ? base.length : legacy?.n ?? 0,
+        };
+      }),
     );
   });
 
@@ -105,13 +204,17 @@ export function fleetRoutes(app: Hono<Env>) {
   });
 
   app.get("/fleet/trips", async (c) => {
+    const filters = tripFilters(c);
+    if (filters.error) return bad(c, filters.error);
+    const rawLimit = Number(c.req.query("limit"));
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 500;
     const rows = await db
       .select({ trip: fleetTrips, plate: vehicles.plate, model: vehicles.model })
       .from(fleetTrips)
       .innerJoin(vehicles, eq(vehicles.id, fleetTrips.vehicleId))
-      .where(tripFilters(c))
+      .where(filters.where)
       .orderBy(desc(fleetTrips.startedAt), desc(fleetTrips.id))
-      .limit(500);
+      .limit(limit);
     return c.json(rows.map((r) => ({ ...r.trip, plate: r.plate, model: r.model })));
   });
 
@@ -140,7 +243,7 @@ export function fleetRoutes(app: Hono<Env>) {
           ), s AS (
             INSERT INTO fleet_vehicle_state (vehicle_id, current_km, status, active_trip_id, updated_at)
             SELECT vehicle_id, start_km, 'in_use', id, now() FROM t
-            ON CONFLICT (vehicle_id) DO UPDATE SET status = 'in_use', active_trip_id = excluded.active_trip_id, updated_at = now()
+            ON CONFLICT (vehicle_id) DO UPDATE SET current_km = greatest(fleet_vehicle_state.current_km, excluded.current_km), status = 'in_use', active_trip_id = excluded.active_trip_id, updated_at = now()
           )
           SELECT id FROM t`),
       );
@@ -187,6 +290,9 @@ export function fleetRoutes(app: Hono<Env>) {
     if (!id) return bad(c, "Viagem não encontrada.", 404);
     const [before] = await db.select().from(fleetTrips).where(eq(fleetTrips.id, id));
     if (!before) return bad(c, "Viagem não encontrada.", 404);
+    if (before.status === "closed" && !c.get("user")) {
+      return c.json({ error: "Faça login na aba Admin para editar uma viagem já encerrada." }, 401);
+    }
     const b = await bodyOf(c);
 
     // Só os campos enviados mudam (os demais ficam como estiverem no banco).
@@ -289,6 +395,38 @@ export function fleetRoutes(app: Hono<Env>) {
     return c.json({ ok: true });
   });
 
+  app.put("/fleet/vehicles/:id/visibility", requireAdmin, async (c) => {
+    const id = toId(c.req.param("id"));
+    const b = await bodyOf(c);
+    const hidden = typeof b.hiddenInFleet === "boolean" ? b.hiddenInFleet : typeof b.hidden === "boolean" ? b.hidden : null;
+    if (!id) return bad(c, "Veículo não encontrado.", 404);
+    if (hidden === null) return bad(c, "Informe se o veículo deve ficar oculto no Painel.");
+    const [v] = await db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, id));
+    if (!v) return bad(c, "Veículo não encontrado.", 404);
+    const [old] = await db
+      .select({ hidden: fleetVehicleState.hiddenInFleet })
+      .from(fleetVehicleState)
+      .where(eq(fleetVehicleState.vehicleId, id));
+    const [openTrip] = hidden
+      ? await db.select({ id: fleetTrips.id }).from(fleetTrips).where(and(eq(fleetTrips.vehicleId, id), eq(fleetTrips.status, "open"))).limit(1)
+      : [];
+    await db
+      .insert(fleetVehicleState)
+      .values({ vehicleId: id, hiddenInFleet: hidden })
+      .onConflictDoUpdate({ target: fleetVehicleState.vehicleId, set: { hiddenInFleet: hidden, updatedAt: new Date() } });
+    const wasHidden = Boolean(old?.hidden);
+    if (wasHidden !== hidden) {
+      await audit(c, hidden ? "ocultou do painel" : "exibiu no painel", id, [
+        { field: "Visibilidade no painel", from: wasHidden ? "Oculto" : "Visível", to: hidden ? "Oculto" : "Visível" },
+      ]);
+    }
+    return c.json({
+      ok: true,
+      hiddenInFleet: hidden,
+      warning: openTrip ? "Este veículo possui uma viagem em aberto que continuará no Histórico." : undefined,
+    });
+  });
+
   app.post("/fleet/drivers", requireAdmin, async (c) => {
     const b = await bodyOf(c);
     const name = str(b.name, 120);
@@ -318,11 +456,13 @@ export function fleetRoutes(app: Hono<Env>) {
   });
 
   app.get("/fleet/export", requireAdmin, async (c) => {
+    const filters = tripFilters(c);
+    if (filters.error) return bad(c, filters.error);
     const rows = await db
       .select({ t: fleetTrips, plate: vehicles.plate, model: vehicles.model })
       .from(fleetTrips)
       .innerJoin(vehicles, eq(vehicles.id, fleetTrips.vehicleId))
-      .where(tripFilters(c))
+      .where(filters.where)
       .orderBy(desc(fleetTrips.startedAt), desc(fleetTrips.id));
     const cell = (x: unknown) => {
       let s = String(x ?? "");

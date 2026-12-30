@@ -1,7 +1,8 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.ts";
 import { activities, activityTypes, inspections, materialInspections, materialReservations, materials, notificationSettings, users, vehicles } from "../../db/schema.ts";
 import { activitiesWindowWhere } from "./calendar.ts";
+import { loadInspectionDays, type InspectionSectionKey } from "./inspection-days.ts";
 import type { EmailConfig } from "./mailer.ts";
 
 export type Settings = typeof notificationSettings.$inferSelect;
@@ -17,9 +18,10 @@ export const NOTIFY_CATEGORIES: { key: string; label: string }[] = [
   { key: "plotagens", label: "Plotagens" },
 ];
 const SECTION_LABEL = Object.fromEntries(NOTIFY_CATEGORIES.map((c) => [c.key, c.label]));
-/** Seções com alerta de baixo estoque e seções com vistoria — espelham SECTIONS em index.ts. */
+/** Seções com alerta de baixo estoque e seções com vistoria (com prazo em dias) — espelham SECTIONS em index.ts. */
 const LOW_SECTIONS = ["brindes", "consumiveis"];
-const INSPECTION_SECTIONS = ["comunicacao_visual"];
+const INSPECTION_DAYS: Record<string, number> = { comunicacao_visual: 30, materiais: 90 };
+const INSPECTION_SECTIONS = Object.keys(INSPECTION_DAYS);
 const OVERDUE_DAYS = 30;
 
 /** Carrega a linha global (id = 1); cria com os padrões se ainda não existir. */
@@ -85,7 +87,7 @@ export type Digest = {
   events: { title: string; typeName: string; when: string; stores: string[]; materials: { name: string; quantity: number }[] }[];
   lowStock: { name: string; section: string; quantity: number; limit: number | null }[];
   returns: { name: string; quantity: number; eventTitle: string; endDate: string; daysLate: number }[];
-  inspections: { name: string; kind: string; days: number | null }[];
+  inspections: { name: string; kind: string; days: number | null; overdueDays: number }[];
   /** Algum bloco habilitado tem conteúdo? */
   hasContent: boolean;
 };
@@ -169,7 +171,12 @@ export async function buildDigest(s: Settings): Promise<Digest> {
       const rows = await db
         .select({ name: materials.name, section: materials.section, quantity: materials.quantity, limit: materials.lowStockLimit, enabled: materials.lowStockEnabled })
         .from(materials)
-        .where(and(inArray(materials.section, lowSecs), eq(materials.lowStockEnabled, true), sql`${materials.quantity} <= ${materials.lowStockLimit}`))
+        .where(
+          and(
+            inArray(materials.section, lowSecs),
+            or(eq(materials.quantity, 0), and(eq(materials.lowStockEnabled, true), sql`${materials.quantity} <= ${materials.lowStockLimit}`)),
+          ),
+        )
         .orderBy(materials.name);
       d.lowStock = rows
         .map((r) => ({ name: r.name, section: r.section, quantity: r.quantity, limit: r.limit }))
@@ -190,19 +197,19 @@ export async function buildDigest(s: Settings): Promise<Digest> {
   }
 
   if (sec.includeOverdueInspections) {
-    const limit = OVERDUE_DAYS * 86_400_000;
-    const late = (last: Date | string | null) => last === null || Date.now() - new Date(last).getTime() > limit;
+    const late = (last: Date | string | null, daysLimit: number) => last === null || Date.now() - new Date(last).getTime() > daysLimit * 86_400_000;
     const days = (last: Date | string | null) => (last ? Math.floor((Date.now() - new Date(last).getTime()) / 86_400_000) : null);
     const insSecs = INSPECTION_SECTIONS.filter((k) => cats.has(k));
-    const [mats, vehs] = await Promise.all([
+    const [inspDays, mats, vehs] = await Promise.all([
+      loadInspectionDays(),
       insSecs.length
         ? db
-            .select({ name: materials.name, last: sql<Date | null>`max(${materialInspections.inspectedAt})` })
+            .select({ name: materials.name, section: materials.section, last: sql<Date | null>`max(${materialInspections.inspectedAt})` })
             .from(materials)
             .leftJoin(materialInspections, eq(materialInspections.materialId, materials.id))
             .where(inArray(materials.section, insSecs))
             .groupBy(materials.id)
-        : Promise.resolve([] as { name: string; last: Date | null }[]),
+        : Promise.resolve([] as { name: string; section: string; last: Date | null }[]),
       cats.has("plotagens")
         ? db
             .select({ plate: vehicles.plate, model: vehicles.model, last: sql<Date | null>`max(${inspections.inspectedAt})` })
@@ -211,9 +218,20 @@ export async function buildDigest(s: Settings): Promise<Digest> {
             .groupBy(vehicles.id)
         : Promise.resolve([] as { plate: string; model: string; last: Date | null }[]),
     ]);
+    const matLimit = (section: string) => inspDays[section as InspectionSectionKey] ?? INSPECTION_DAYS[section] ?? OVERDUE_DAYS;
+    const vehLimit = inspDays.plotagens ?? OVERDUE_DAYS;
     d.inspections = [
-      ...mats.filter((m) => late(m.last)).map((m) => ({ name: m.name, kind: "Comunicação visual", days: days(m.last) })),
-      ...vehs.filter((v) => late(v.last)).map((v) => ({ name: `${v.plate} · ${v.model}`, kind: "Plotagem", days: days(v.last) })),
+      ...mats
+        .filter((m) => late(m.last, matLimit(m.section)))
+        .map((m) => ({
+          name: m.name,
+          kind: SECTION_LABEL[m.section] ?? m.section,
+          days: days(m.last),
+          overdueDays: matLimit(m.section),
+        })),
+      ...vehs
+        .filter((v) => late(v.last, vehLimit))
+        .map((v) => ({ name: `${v.plate} · ${v.model}`, kind: "Plotagem", days: days(v.last), overdueDays: vehLimit })),
     ].sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999));
   }
 
@@ -243,7 +261,7 @@ export function whatsappSummary(d: Digest, maxLen = WHATSAPP_BODY_LIMIT - TEMPLA
     block("Eventos", d.events, (e) => `${clip(e.title, 40)} ${e.when}${e.materials.length ? ` [${e.materials.slice(0, 2).map((m) => `${m.quantity}x ${clip(m.name, 24)}`).join(", ")}${e.materials.length > 2 ? "…" : ""}]` : ""}`),
     block("Estoque baixo", d.lowStock, (x) => `${clip(x.name, 32)} ${x.quantity === 0 ? "sem estoque" : `${x.quantity} un`}`),
     block("Retornos", d.returns, (x) => `${clip(x.name, 32)} ${x.daysLate > 0 ? `ATRASADO ${x.daysLate}d` : brDay(x.endDate)}`),
-    block("Vistorias +30d", d.inspections, (x) => `${clip(x.name, 32)} ${x.days === null ? "nunca" : `${x.days}d`}`),
+    block("Vistorias vencidas", d.inspections, (x) => `${clip(x.name, 32)} ${x.days === null ? "nunca" : `${x.days}d`} (+${x.overdueDays}d)`),
   ].filter(Boolean);
   let text = parts.join(" | ").replace(/\s+/g, " ").trim();
   if (text.length > maxLen) text = `${text.slice(0, maxLen - 1).trimEnd()}…`;
@@ -287,9 +305,9 @@ export function emailContent(d: Digest, s: Settings): { subject: string; html: s
     text.push(`RETORNOS (${d.returns.length})`, ...d.returns.map((x) => `- ${x.name} x${x.quantity} — ${x.eventTitle || "evento"} · ${x.daysLate > 0 ? `ATRASADO ${x.daysLate}d` : `até ${brDay(x.endDate)}`}`), "");
   }
   if (sec.includeOverdueInspections && d.inspections.length) {
-    html.push(h2(`Vistorias há mais de ${OVERDUE_DAYS} dias`, d.inspections.length));
-    html.push(`<ul style="padding-left:20px;margin:0">${d.inspections.map((x) => li(`<b>${esc(x.name)}</b> (${esc(x.kind)}) — ${x.days === null ? "nunca vistoriado" : `última vistoria há ${x.days} dias`}`)).join("")}</ul>`);
-    text.push(`VISTORIAS (${d.inspections.length})`, ...d.inspections.map((x) => `- ${x.name} (${x.kind}): ${x.days === null ? "nunca" : `${x.days} dias`}`), "");
+    html.push(h2("Vistorias vencidas", d.inspections.length));
+    html.push(`<ul style="padding-left:20px;margin:0">${d.inspections.map((x) => li(`<b>${esc(x.name)}</b> (${esc(x.kind)} · prazo ${x.overdueDays}d) — ${x.days === null ? "nunca vistoriado" : `última vistoria há ${x.days} dias`}`)).join("")}</ul>`);
+    text.push(`VISTORIAS (${d.inspections.length})`, ...d.inspections.map((x) => `- ${x.name} (${x.kind} · +${x.overdueDays}d): ${x.days === null ? "nunca" : `${x.days} dias`}`), "");
   }
   return {
     subject: `Resumo semanal — Grupo Revest (${d.rangeLabel})`,

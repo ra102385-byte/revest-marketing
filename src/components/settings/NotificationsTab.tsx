@@ -7,6 +7,8 @@ import { ErrorState } from "../ui";
 import type { TabProps } from "./types";
 
 const DAYS = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+const BUSINESS_DAYS = [1, 2, 3, 4, 5]; // segunda a sexta (08h–18h BRT no cron)
+const BUSINESS_HOURS = Array.from({ length: 11 }, (_, i) => i + 8); // 08h às 18h BRT
 const CATEGORIES = [
   { key: "brindes", label: "Brindes" },
   { key: "comunicacao_visual", label: "Comunicação visual" },
@@ -21,7 +23,7 @@ const SECTION_ROWS: { key: keyof NotificationSections; label: string; sub?: bool
   { key: "includeEventMaterials", label: "Listar os materiais reservados dentro de cada evento", sub: true },
   { key: "includeLowStock", label: "Itens sem estoque ou com baixo estoque" },
   { key: "includePendingReturns", label: "Itens que precisam retornar do evento / desmontar (destacando atrasados)" },
-  { key: "includeOverdueInspections", label: "Vistorias realizadas há mais de 30 dias" },
+  { key: "includeOverdueInspections", label: "Vistorias vencidas (conforme prazo de cada seção)" },
 ];
 
 /** Marcas simples em SVG inline (o lucide não traz logotipos de marca). Ficam sobre um "azulejo" branco para ter contraste em qualquer tema. */
@@ -188,9 +190,14 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
           <label className="st-field">
             <span>Dia de envio:</span>
             <select className="input" value={draft.scheduleDay} onChange={(e) => set("scheduleDay", Number(e.target.value))}>
-              {DAYS.map((d, i) => (
-                <option key={d} value={i}>
-                  {d}
+              {!BUSINESS_DAYS.includes(draft.scheduleDay) && (
+                <option value={draft.scheduleDay} disabled>
+                  {DAYS[draft.scheduleDay] ?? `Dia ${draft.scheduleDay}`} (fora do expediente)
+                </option>
+              )}
+              {BUSINESS_DAYS.map((i) => (
+                <option key={DAYS[i]} value={i}>
+                  {DAYS[i]}
                 </option>
               ))}
             </select>
@@ -198,7 +205,12 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
           <label className="st-field">
             <span>Horário:</span>
             <select className="input" value={draft.scheduleHour} onChange={(e) => set("scheduleHour", Number(e.target.value))}>
-              {Array.from({ length: 24 }, (_, h) => (
+              {!BUSINESS_HOURS.includes(draft.scheduleHour) && (
+                <option value={draft.scheduleHour} disabled>
+                  {String(draft.scheduleHour).padStart(2, "0")}:00 (fora do expediente)
+                </option>
+              )}
+              {BUSINESS_HOURS.map((h) => (
                 <option key={h} value={h}>
                   {String(h).padStart(2, "0")}:00
                 </option>
@@ -206,7 +218,7 @@ export function NotificationsTab({ ref, onBusy }: TabProps) {
             </select>
           </label>
         </div>
-        <p className="st-hint">Horário de Brasília. O envio roda de hora em hora e só dispara no dia e hora escolhidos.</p>
+        <p className="st-hint">Horário de Brasília (segunda a sexta, 08h–18h). O envio roda de hora em hora nesse expediente e só dispara no dia e hora escolhidos.</p>
         {lastLine.length > 0 && (
           <p className="st-last">
             <Check size={13} aria-hidden /> Último envio: {lastLine.join(" • ")}

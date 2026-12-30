@@ -31,10 +31,18 @@ function Thumb({ src, icon }: { src: string | null; icon: ReactNode }) {
  * Painel de pendências: tudo o que está esperando ação, num lugar só — retornos de material atrasados (com o botão
  * de confirmar direto aqui), baixo estoque, vistorias atrasadas ou nunca feitas e as saídas dos próximos dias.
  */
-export function PendingModal({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
+export function PendingModal({
+  initialData,
+  onClose,
+  onChanged,
+}: {
+  initialData?: PendingData | null;
+  onClose: () => void;
+  onChanged?: () => void;
+}) {
   const toast = useToast();
   const ask = useConfirm();
-  const [data, setData] = useState<PendingData | null>(null);
+  const [data, setData] = useState<PendingData | null>(initialData ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -49,7 +57,9 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
     setError("");
     api.pending().then(setData).catch((e) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!initialData) load();
+  }, [initialData, load]);
 
   const go = (to: string) => {
     onClose();
@@ -122,23 +132,32 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
         {data && data.lowStock.length > 0 && (
           <section className="pending-sec">
             <h3>
-              <AlertTriangle size={16} aria-hidden /> Baixo estoque <span className="pending-n">{data.lowStock.length}</span>
+              <AlertTriangle size={16} aria-hidden /> Estoque baixo e esgotados <span className="pending-n">{data.lowStock.length}</span>
             </h3>
             <ul>
-              {cut("low", data.lowStock).map((m) => (
-                <li key={m.id} className="pending-row">
-                  <Thumb src={matSrc(m)} icon={matIcon} />
-                  <div className="pending-text">
-                    <b>{m.name}</b>
-                    <small>
-                      {sectionByKey(m.section).label} · {m.quantity} un (limite {m.limit})
-                    </small>
-                  </div>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(`/${sectionByKey(m.section).slug}/${m.id}`)}>
-                    Abrir
-                  </button>
-                </li>
-              ))}
+              {cut("low", data.lowStock).map((m) => {
+                const isOut = m.quantity === 0;
+                return (
+                  <li key={m.id} className="pending-row">
+                    <Thumb src={matSrc(m)} icon={matIcon} />
+                    <div className="pending-text">
+                      <b className="pending-title-row">
+                        <span>{m.name}</span>
+                        <span className={`pending-tag ${isOut ? "is-empty" : "is-low"}`}>
+                          {isOut ? "Esgotado (0)" : "Baixo estoque"}
+                        </span>
+                      </b>
+                      <small>
+                        {sectionByKey(m.section).label} ·{" "}
+                        {isOut ? "sem unidades disponíveis" : `${m.quantity} un${m.limit !== null ? ` (limite ${m.limit})` : ""}`}
+                      </small>
+                    </div>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(`/${sectionByKey(m.section).slug}/${m.id}`)}>
+                      Abrir
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             {more("low", data.lowStock.length)}
           </section>
@@ -158,7 +177,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
                     <b>
                       {v.plate} — {v.model}
                     </b>
-                    <small>Plotagens · {days(v.days)}</small>
+                    <small>Plotagens · Vistoria +{v.overdueDays ?? 30}d · {days(v.days)}</small>
                   </div>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(`/veiculos/${v.id}`)}>
                     Abrir
@@ -171,7 +190,7 @@ export function PendingModal({ onClose, onChanged }: { onClose: () => void; onCh
                   <div className="pending-text">
                     <b>{m.name}</b>
                     <small>
-                      {sectionByKey(m.section).label} · {days(m.days)}
+                      {sectionByKey(m.section).label} · Vistoria +{m.overdueDays ?? 30}d · {days(m.days)}
                     </small>
                   </div>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(`/${sectionByKey(m.section).slug}/${m.id}`)}>

@@ -2,13 +2,14 @@ import { usePreferences } from "../preferences";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownUp, CalendarClock, ChevronDown, MapPin, Megaphone, Plus, Search } from "lucide-react";
 import { api, type MaterialSummary } from "../api";
+import { useAuth } from "../auth";
 import { ConditionBadge, CoverPhoto, EmptyState, ErrorState, Stat } from "../components/ui";
 import { MaterialForm } from "../components/MaterialForm";
 import { MaterialDetailModal } from "../components/MaterialDetailModal";
 import { useCachedList } from "../components/useCachedList";
 import { useDetailRoute } from "../components/DetailModal";
 import { useToast } from "../components/toast";
-import { ALL_CATEGORIES, categoryLabel, collator, daysSince, isLowStockItem, MATERIAL_CONDITIONS, materialPhotoUrl, OVERDUE_DAYS, relativeDays, type MaterialCategory, type SectionConfig } from "../lib";
+import { ALL_CATEGORIES, categoryLabel, collator, daysSince, isLowStockItem, MATERIAL_CONDITIONS, materialPhotoUrl, relativeDays, sectionInspectionDays, type MaterialCategory, type SectionConfig } from "../lib";
 
 type Filter = "todos" | MaterialCategory;
 type SortKey = "category" | "name" | "condition" | "quantity" | "recent" | "inspection";
@@ -28,7 +29,7 @@ const INSPECTION_SORT: { value: SortKey; label: string }[] = [{ value: "inspecti
 
 /** Baixo estoque: só conta o item que tem o alerta ligado no cadastro e cujo saldo chegou ao limite dele. */
 const isLowStock = (m: MaterialSummary, cfg: SectionConfig) => !!cfg.lowStock && isLowStockItem(m);
-const isOverdue = (m: MaterialSummary) => !!m.latestInspection && daysSince(m.latestInspection.inspectedAt) > OVERDUE_DAYS;
+const isOverdue = (m: MaterialSummary, overdueDays: number) => !!m.latestInspection && daysSince(m.latestInspection.inspectedAt) > overdueDays;
 /** Estado atual do item: nas abas com vistoria vem da vistoria mais recente. */
 const currentCondition = (m: MaterialSummary, cfg: SectionConfig) => (cfg.inspections ? m.latestInspection?.condition ?? null : m.condition);
 
@@ -68,6 +69,8 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
   const [creating, setCreating] = useState(false);
   const toast = useToast();
   const hasCategories = section.categories.length > 0;
+  const { inspectionDays } = useAuth();
+  const overdueDays = sectionInspectionDays(section, inspectionDays);
   const base = `/${section.slug}`;
   const detail = useDetailRoute(base, base, initialId);
 
@@ -88,23 +91,23 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
       empty: list.filter((m) => m.quantity === 0).length,
       lowStock: list.filter((m) => isLowStock(m, section)).length,
       noPhoto: list.filter((m) => m.photoCount === 0).length,
-      pending: list.filter((m) => !m.latestInspection || isOverdue(m)).length,
+      pending: list.filter((m) => !m.latestInspection || isOverdue(m, overdueDays)).length,
       // Materiais de MKT com reserva vencida (data final do evento passou) e retorno não confirmado.
       needReturn: list.filter((m) => m.needsReturn).length,
       // Materiais de MKT reservados para algum evento e ainda não devolvidos (mesmo antes da data de retorno).
       inEvents: list.filter((m) => m.reservedQty > 0).length,
     };
-  }, [items, section]);
+  }, [items, section, overdueDays]);
 
   const statusCounts = useMemo(() => {
     const c: Record<string, number> = { todos: items?.length ?? 0, sem_vistoria: 0, atrasada: 0 };
     for (const m of items ?? []) {
       const k = m.latestInspection?.condition ?? "sem_vistoria";
       c[k] = (c[k] ?? 0) + 1;
-      if (isOverdue(m)) c.atrasada++;
+      if (isOverdue(m, overdueDays)) c.atrasada++;
     }
     return c;
-  }, [items]);
+  }, [items, overdueDays]);
 
   const matchesStat = (m: MaterialSummary, f: StatFilter) => {
     if (f === "attention") {
@@ -114,7 +117,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
     if (f === "empty") return m.quantity === 0;
     if (f === "lowStock") return isLowStock(m, section);
     if (f === "noPhoto") return m.photoCount === 0;
-    if (f === "pending") return !m.latestInspection || isOverdue(m);
+    if (f === "pending") return !m.latestInspection || isOverdue(m, overdueDays);
     if (f === "needReturn") return m.needsReturn;
     return m.reservedQty > 0;
   };
@@ -136,13 +139,13 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
         if (statFilter && !matchesStat(m, statFilter)) return false;
         if (section.inspections && status !== "todos") {
           if (status === "sem_vistoria") return !m.latestInspection && matchesQuery(m, q);
-          if (status === "atrasada") return isOverdue(m) && matchesQuery(m, q);
+          if (status === "atrasada") return isOverdue(m, overdueDays) && matchesQuery(m, q);
           if (m.latestInspection?.condition !== status) return false;
         }
         return matchesQuery(m, q);
       })
       .sort((a, b) => compareItems(a, b, hasCategories ? sort : "name", section));
-  }, [items, query, filter, status, statFilter, sort, hasCategories, section]);
+  }, [items, query, filter, status, statFilter, sort, hasCategories, section, overdueDays]);
 
   const filters: { value: Filter; label: string }[] = [
     { value: "todos", label: "Todos" },
@@ -153,7 +156,7 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
     { value: "todos", label: "Todos os estados" },
     ...MATERIAL_CONDITIONS.map((c) => ({ value: c.value as StatusFilter, label: c.label })),
     { value: "sem_vistoria", label: "Sem vistoria" },
-    { value: "atrasada", label: `Vistoria +${OVERDUE_DAYS} dias` },
+    { value: "atrasada", label: `Vistoria +${overdueDays} dias` },
   ];
   const sortOptions = section.inspections ? [...SORT_OPTIONS, ...INSPECTION_SORT] : SORT_OPTIONS;
 
@@ -181,15 +184,22 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
           ) : (
             <Stat num={stats.empty} label="Sem estoque" alert={stats.empty > 0} active={statFilter === "empty"} onClick={() => toggleStat("empty")} />
           )}
-          {section.inspections ? (
-            <Stat num={stats.pending} label="Sem vistoria ou atrasadas" alert={stats.pending > 0} active={statFilter === "pending"} onClick={() => toggleStat("pending")} />
-          ) : section.reservations ? (
+          {section.reservations && (
             <Stat num={stats.needReturn} label="Precisam retornar" alert={stats.needReturn > 0} active={statFilter === "needReturn"} onClick={() => toggleStat("needReturn")} />
-          ) : section.lowStock ? (
-            <Stat num={stats.lowStock} label="Baixo estoque" alert={stats.lowStock > 0} active={statFilter === "lowStock"} onClick={() => toggleStat("lowStock")} />
-          ) : (
-            <Stat num={stats.noPhoto} label="Sem foto" alert={stats.noPhoto > 0} active={statFilter === "noPhoto"} onClick={() => toggleStat("noPhoto")} />
           )}
+          {section.inspections ? (
+            <Stat
+              num={stats.pending}
+              label={`Sem vistoria ou +${overdueDays}d`}
+              alert={stats.pending > 0}
+              active={statFilter === "pending"}
+              onClick={() => toggleStat("pending")}
+            />
+          ) : !section.reservations && section.lowStock ? (
+            <Stat num={stats.lowStock} label="Baixo estoque" alert={stats.lowStock > 0} active={statFilter === "lowStock"} onClick={() => toggleStat("lowStock")} />
+          ) : !section.reservations ? (
+            <Stat num={stats.noPhoto} label="Sem foto" alert={stats.noPhoto > 0} active={statFilter === "noPhoto"} onClick={() => toggleStat("noPhoto")} />
+          ) : null}
         </div>
       </section>
 
@@ -309,12 +319,17 @@ export function MaterialsPage({ section, initialId }: { section: SectionConfig; 
                   "Local não informado"
                 )}
               </p>
+              {section.inspections && section.movements && (
+                <p className="muted">
+                  <b>{unitsLabel(m.quantity)} em estoque</b> · {m.photoCount} foto{m.photoCount === 1 ? "" : "s"}
+                </p>
+              )}
               <div className="vehicle-card-foot">
                 {section.inspections ? (
                   <>
                     {m.latestInspection ? (
-                      <span className={isOverdue(m) ? "overdue" : ""}>
-                        {isOverdue(m) && <AlertTriangle size={14} />}
+                      <span className={isOverdue(m, overdueDays) ? "overdue" : ""}>
+                        {isOverdue(m, overdueDays) && <AlertTriangle size={14} />}
                         Última vistoria {relativeDays(m.latestInspection.inspectedAt)}
                       </span>
                     ) : (

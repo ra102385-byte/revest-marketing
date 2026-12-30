@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck, ImagePlus, MapPin, User } from "lucide-react";
 import { api, type Inspection, type Photo, type VehicleDetail, type VehiclePhoto, type VehicleSummary } from "../api";
+import { useAuth } from "../auth";
 import { Plate } from "./ui";
 import { VehicleForm } from "./VehicleForm";
 import { AddPhotosModal, InspectionForm } from "./InspectionForm";
@@ -12,7 +13,7 @@ import { vehicleSummary } from "./detailSummary";
 import { useToast } from "./toast";
 import { useConfirm } from "./confirm";
 import { ItemHistory } from "./ItemHistory";
-import { ANGLES, angleLabel, type Angle, daysSince, formatDate, OVERDUE_DAYS, photoOriginalUrl, photoUrl, vehiclePhotoOriginalUrl, vehiclePhotoUrl } from "../lib";
+import { ANGLES, angleLabel, type Angle, daysSince, formatDate, photoOriginalUrl, photoUrl, sectionInspectionDays, vehiclePhotoOriginalUrl, vehiclePhotoUrl } from "../lib";
 
 /**
  * Detalhe do veículo em modal, por cima da listagem (que continua montada). Busca só `GET /api/vehicles/:id`
@@ -153,8 +154,9 @@ export function VehicleDetailModal({
       </DetailModal>
     );
 
+  const { inspectionDays } = useAuth();
   const latest = vehicle?.inspections[0];
-  const overdue = !!latest && daysSince(latest.inspectedAt) > OVERDUE_DAYS;
+  const overdue = !!latest && daysSince(latest.inspectedAt) > sectionInspectionDays("plotagens", inspectionDays);
   const gallery = vehicle?.inspections.find((i) => i.id === galleryId) ?? null;
 
   return (

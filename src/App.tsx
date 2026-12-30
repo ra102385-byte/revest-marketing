@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Building2, CalendarDays, Car, ChevronDown, CupSoda, Download, Frame, Gift, Check, CircleHelp, History, Layers, LogOut, Megaphone, QrCode as QrIcon, Search, Settings, Signpost, Upload, Wrench } from "lucide-react";
+import { Building2, CalendarDays, Car, ChevronDown, CupSoda, Download, Frame, Gift, Check, CircleHelp, History, Layers, Link2, LogOut, Megaphone, Search, Settings, Signpost, Upload, Wrench } from "lucide-react";
 import { LoginPage } from "./pages/LoginPage";
 
 // Cada página vira um arquivo separado, baixado só quando é aberta: o carregamento inicial fica menor
@@ -15,7 +15,9 @@ const MaterialsPage = lazy(() => loadMaterials().then((m) => ({ default: m.Mater
 const CalendarPage = lazy(() => loadCalendar().then((m) => ({ default: m.CalendarPage })));
 const WithdrawPage = lazy(() => loadWithdraw().then((m) => ({ default: m.WithdrawPage })));
 const PageFallback = () => <div className="detail-skeleton skeleton" />;
-import { QrPrintSheet, QrWithdrawModal } from "./components/QrCode";
+import { QrPrintSheet } from "./components/QrCode";
+import { LinksModal } from "./components/LinksModal";
+import { initPwaInstallListener } from "./pwaInstall";
 import { HistoryModal } from "./components/CalendarModals";
 import { SearchModal } from "./components/SearchModal";
 import { SettingsModal } from "./components/SettingsModal";
@@ -28,7 +30,7 @@ import { ToastProvider } from "./components/toast";
 import { ConfirmProvider } from "./components/confirm";
 import { AuthContext } from "./auth";
 import { api, clearClientCache, type AppUser } from "./api";
-import { collator, navigate, SECTIONS, sectionBySlug, type SectionKey } from "./lib";
+import { collator, DEFAULT_INSPECTION_DAYS, navigate, SECTIONS, sectionBySlug, type InspectionDaysBySection, type SectionKey } from "./lib";
 
 function usePath() {
   const [path, setPath] = useState(window.location.pathname);
@@ -128,11 +130,11 @@ function MaterialsMenu({ activeTo }: { activeTo?: string }) {
   );
 }
 
-/** Menu único do usuário (nome ▾): Histórico, QR de baixa, Importar lista, Exportar dados, Configurações, Ajuda e Sair. */
+/** Menu único do usuário (nome ▾): Histórico, Links, Importar lista, Exportar dados, Configurações, Ajuda e Sair. */
 function UserMenu({
   user,
   onHistory,
-  onQr,
+  onLinks,
   onImport,
   onExport,
   onSettings,
@@ -141,7 +143,7 @@ function UserMenu({
 }: {
   user: AppUser;
   onHistory: () => void;
-  onQr: () => void;
+  onLinks: () => void;
   onImport: () => void;
   onExport: () => void;
   onSettings: () => void;
@@ -175,8 +177,8 @@ function UserMenu({
           <button type="button" role="menuitem" className="user-menu-item" onClick={run(onHistory)}>
             <History size={16} aria-hidden /> Histórico
           </button>
-          <button type="button" role="menuitem" className="user-menu-item" onClick={run(onQr)}>
-            <QrIcon size={16} aria-hidden /> QR de baixa
+          <button type="button" role="menuitem" className="user-menu-item" onClick={run(onLinks)}>
+            <Link2 size={16} aria-hidden /> Links
           </button>
           <button type="button" role="menuitem" className="user-menu-item" onClick={run(onImport)}>
             <Upload size={16} aria-hidden /> Importar lista
@@ -259,12 +261,19 @@ export function App() {
 }
 
 function Protected({ path }: { path: string }) {
-  const [state, setState] = useState<{ user: AppUser | null; needsSetup: boolean } | null>(null);
+  const [state, setState] = useState<{ user: AppUser | null; needsSetup: boolean; inspectionDaysBySection?: InspectionDaysBySection } | null>(null);
+  const [inspectionDays, setInspectionDays] = useState<InspectionDaysBySection>(DEFAULT_INSPECTION_DAYS);
   const [bootError, setBootError] = useState("");
 
   const boot = useCallback(() => {
     setBootError("");
-    api.authStatus().then(setState).catch((e) => setBootError(e.message || "Erro ao conectar com o servidor."));
+    api
+      .authStatus()
+      .then((s) => {
+        setState(s);
+        if (s.inspectionDaysBySection) setInspectionDays(s.inspectionDaysBySection);
+      })
+      .catch((e) => setBootError(e.message || "Erro ao conectar com o servidor."));
   }, []);
 
   useEffect(() => {
@@ -307,12 +316,12 @@ function Protected({ path }: { path: string }) {
     resetToLoggedOutLook();
     return (
       <ToastProvider>
-        <LoginPage needsSetup={state.needsSetup} onLogin={(user) => setState({ user, needsSetup: false })} />
+        <LoginPage needsSetup={state.needsSetup} onLogin={(user) => setState((s) => ({ user, needsSetup: false, inspectionDaysBySection: s?.inspectionDaysBySection }))} />
       </ToastProvider>
     );
   }
   return (
-    <AuthContext.Provider value={{ user: state.user, isAdmin: state.user.role === "admin", logout }}>
+    <AuthContext.Provider value={{ user: state.user, isAdmin: state.user.role === "admin", logout, inspectionDays, setInspectionDays }}>
       {/* key = id do usuário: trocar de conta remonta tudo e aplica só as preferências da conta atual */}
       <PreferencesProvider key={state.user.id} userId={state.user.id}>
         <ToastProvider>
@@ -327,7 +336,7 @@ function Protected({ path }: { path: string }) {
 
 function Shell({ path, user, logout }: { path: string; user: AppUser; logout: () => void }) {
   const [history, setHistory] = useState(false);
-  const [qrOpen, setQrOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -358,6 +367,11 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
   const inFleet = !!vehicleMatch || path === "/plotagens";
   const inSuppliers = path === "/fornecedores";
   const activeSection = itemSection ?? listSection;
+
+  // Registra o listener global de instalação PWA para capturar beforeinstallprompt antes do modal abrir.
+  useEffect(() => {
+    initPwaInstallListener();
+  }, []);
 
   // Com a tela já carregada, baixa as demais páginas em segundo plano para a troca de aba ser instantânea.
   useEffect(() => {
@@ -442,7 +456,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
           <UserMenu
             user={user}
             onHistory={() => setHistory(true)}
-            onQr={() => setQrOpen(true)}
+            onLinks={() => setLinksOpen(true)}
             onImport={openImport}
             onExport={openExport}
             onSettings={() => setSettings(true)}
@@ -457,7 +471,7 @@ function Shell({ path, user, logout }: { path: string; user: AppUser; logout: ()
       <QrPrintSheet />
       {help && <HelpModal onClose={() => setHelp(false)} />}
       {history && <HistoryModal onClose={() => setHistory(false)} />}
-      {qrOpen && <QrWithdrawModal onClose={() => setQrOpen(false)} />}
+      {linksOpen && <LinksModal onClose={() => setLinksOpen(false)} />}
       {importOpen && <UniversalImportModal onClose={() => setImportOpen(false)} />}
       {exportOpen && <UniversalExportModal onClose={() => setExportOpen(false)} />}
       {searching && <SearchModal anchorRef={searchBtnRef} onClose={() => setSearching(false)} />}

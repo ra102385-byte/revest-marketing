@@ -55,6 +55,7 @@ export function WithdrawPage() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!selected) return setError("Escolha o item.");
+    if (type === "saida" && selected.quantity <= 0) return setError("Este item está sem estoque para retirada.");
     if (!notes.trim()) return setError("Informe a observação (evento, loja…).");
     setBusy(true);
     setError("");
@@ -139,7 +140,7 @@ export function WithdrawPage() {
           </div>
 
           {error && <p className="form-error">{error}</p>}
-          <button className="btn btn-primary btn-lg" disabled={busy || !selected || !person.trim() || !notes.trim() || Number(quantity) < 1}>
+          <button className="btn btn-primary btn-lg" disabled={busy || !selected || (type === "saida" && selected.quantity <= 0) || !person.trim() || !notes.trim() || Number(quantity) < 1}>
             {busy ? "Registrando…" : type === "entrada" ? "Registrar entrada" : "Registrar retirada"}
           </button>
         </form>

@@ -158,6 +158,8 @@ export function CalendarPage() {
   }, [loadOverdue]);
   useEffect(() => {
     loadPending();
+    window.addEventListener("inventory:refresh", loadPending);
+    return () => window.removeEventListener("inventory:refresh", loadPending);
   }, [loadPending]);
   const pendingTotal = pendingCount(pending);
 
@@ -1027,10 +1029,8 @@ export function CalendarPage() {
       )}
       {pendingOpen && (
         <PendingModal
-          onClose={() => {
-            setPendingOpen(false);
-            loadPending();
-          }}
+          initialData={pending}
+          onClose={() => setPendingOpen(false)}
           onChanged={loadPending}
         />
       )}

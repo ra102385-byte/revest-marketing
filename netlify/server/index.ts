@@ -1,14 +1,24 @@
-import { Hono } from "hono";
+import { createHash } from "node:crypto";
+import { Hono, type Context } from "hono";
 import { getStore } from "@netlify/blobs";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.ts";
 import { activities, auditLog, fleetTrips, inspections, materialInspectionPhotos, materialInspections, materialPhotos, materialReservations, materials, photos, stockMovements, vehiclePhotos, vehicles } from "../../db/schema.ts";
-import { authMiddleware, authRoutes, currentUser, str, type Env } from "./auth.ts";
+import { authMiddleware, authRoutes, currentUser, requireAdmin, str, type Env } from "./auth.ts";
+import {
+  INSPECTION_SECTION_KEYS,
+  INSPECTION_SECTION_LABELS,
+  loadInspectionDays,
+  saveInspectionDays,
+  validateInspectionDaysInput,
+  type InspectionSectionKey,
+} from "./inspection-days.ts";
 import { calendarRoutes, type EventLinks } from "./calendar.ts";
 import { auditMiddleware } from "./audit.ts";
 import { fleetRoutes } from "./fleet.ts";
 import { preferencesRoutes } from "./preferences.ts";
 import { notificationRoutes } from "./notifications.ts";
+import { trelloRoutes } from "./trello.ts";
 
 const CONDITIONS = ["otimo", "bom", "regular", "danificado", "sem_plotagem"] as const;
 const ANGLES = ["frente", "traseira", "lateral_esquerda", "lateral_direita", "teto", "detalhe", "outro"] as const;
@@ -20,13 +30,13 @@ const ANGLES = ["frente", "traseira", "lateral_esquerda", "lateral_direita", "te
  * o saldo físico do item não é descontado. `lowStock`: cada item pode ter seu próprio limite de "Baixo estoque".
  * Mantenha em sincronia com SECTIONS em src/lib.ts.
  */
-const SECTIONS: Record<string, { categories: string[]; movements: boolean; condition: boolean; inspections: boolean; reservations: boolean; lowStock?: boolean }> = {
-  materiais: { categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false, reservations: true },
+const SECTIONS: Record<string, { categories: string[]; movements: boolean; condition: boolean; inspections: boolean; inspectionDays?: number; reservations: boolean; lowStock?: boolean }> = {
+  materiais: { categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: true, inspectionDays: 90, reservations: true },
   brindes: { categories: [], movements: true, condition: false, inspections: false, reservations: false, lowStock: true },
   ferramentas: { categories: [], movements: false, condition: true, inspections: false, reservations: false },
   estruturas: { categories: [], movements: false, condition: true, inspections: false, reservations: false },
   consumiveis: { categories: [], movements: true, condition: false, inspections: false, reservations: false, lowStock: true },
-  comunicacao_visual: { categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, reservations: false },
+  comunicacao_visual: { categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, inspectionDays: 30, reservations: false },
 };
 /** Itens que podem ser vinculados a um evento do calendário (têm controle de saldo). */
 const LINK_SECTIONS = Object.keys(SECTIONS).filter((k) => SECTIONS[k].movements);
@@ -44,12 +54,44 @@ authRoutes(app as unknown as Hono<Env>);
 fleetRoutes(app as unknown as Hono<Env>);
 preferencesRoutes(app as unknown as Hono<Env>);
 notificationRoutes(app as unknown as Hono<Env>);
+trelloRoutes(app as unknown as Hono<Env>);
 calendarRoutes(app as unknown as Hono<Env>, { validate: validateEventLinks, apply: applyEventLinks, release: releaseEventReservations } satisfies EventLinks);
 
 const toId = (v: string) => {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
 };
+
+/** Extrai linhas de `db.execute(...)` independente do formato do driver (array ou `{ rows }`). */
+const rowsOf = (r: unknown): Record<string, any>[] => (Array.isArray(r) ? r : ((r as { rows?: Record<string, any>[] })?.rows ?? []));
+
+/** Exclui blobs em paralelo sem abortar o restante se um falhar, registrando o `blobKey` com erro. */
+async function deleteBlobs(keys: string[]) {
+  if (!keys.length) return;
+  const results = await Promise.allSettled(keys.map((k) => photoStore.delete(k)));
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].status === "rejected") {
+      console.error(`[blobs] Falha ao excluir blobKey="${keys[i]}":`, (results[i] as PromiseRejectedResult).reason);
+    }
+  }
+}
+
+/** Responde JSON com ETag leve e `Cache-Control: private, no-cache` para evitar dados obsoletos após mutações. */
+function jsonWithEtag(c: Context, data: unknown) {
+  const body = JSON.stringify(data);
+  const etag = `W/"${createHash("sha1").update(body).digest("base64url")}"`;
+  if (c.req.header("if-none-match") === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-cache" } });
+  }
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ETag: etag,
+      "Cache-Control": "private, no-cache",
+    },
+  });
+}
 
 app.onError((err, c) => {
   console.error(err);
@@ -87,7 +129,8 @@ app.get("/vehicles", async (c) => {
   for (const p of basePhotos) baseByVehicle.set(p.vehicleId, [...(baseByVehicle.get(p.vehicleId) ?? []), p.id]);
   const legacyByVehicle = new Map(legacyPhotos.map((p) => [p.vehicleId, p]));
 
-  return c.json(
+  return jsonWithEtag(
+    c,
     allVehicles.map((v) => {
       const latest = latestByVehicle.get(v.id);
       const base = baseByVehicle.get(v.id);
@@ -182,7 +225,7 @@ app.delete("/vehicles/:id", async (c) => {
   const [trip] = await db.select({ id: fleetTrips.id }).from(fleetTrips).where(eq(fleetTrips.vehicleId, id)).limit(1);
   if (trip) return c.json({ error: "Este veículo tem viagens registradas no Controle de Frota. Um administrador precisa excluí-las antes." }, 409);
   await db.delete(vehicles).where(eq(vehicles.id, id));
-  await Promise.all([...rows, ...baseRows].map((r) => photoStore.delete(r.blobKey)));
+  await deleteBlobs([...rows, ...baseRows].map((r) => r.blobKey));
   return c.json({ ok: true });
 });
 
@@ -218,7 +261,7 @@ app.delete("/inspections/:id", async (c) => {
   if (!id) return c.json({ error: "Vistoria não encontrada." }, 404);
   const rows = await db.select({ blobKey: photos.blobKey }).from(photos).where(eq(photos.inspectionId, id));
   await db.delete(inspections).where(eq(inspections.id, id));
-  await Promise.all(rows.map((r) => photoStore.delete(r.blobKey)));
+  await deleteBlobs(rows.map((r) => r.blobKey));
   return c.json({ ok: true });
 });
 
@@ -249,12 +292,12 @@ app.post("/inspections/:id/photos", async (c) => {
   return c.json({ id: created.id, angle: created.angle, createdAt: created.createdAt }, 201);
 });
 
-/** Busca global (cabeçalho): materiais de todas as abas e plotagens, por nome, tipo, local, placa, modelo ou motorista. */
+/** Busca global (cabeçalho): materiais de todas as abas, plotagens e atividades do calendário. */
 app.get("/search", async (c) => {
   const q = str(c.req.query("q"), 60);
-  if (q.length < 2) return c.json({ materials: [], vehicles: [] });
+  if (q.length < 2) return c.json({ materials: [], vehicles: [], activities: [] });
   const like = `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
-  const [mats, vehs] = await Promise.all([
+  const [mats, vehs, acts] = await Promise.all([
     db
       .select({ id: materials.id, name: materials.name, section: materials.section, category: materials.category, location: materials.location, quantity: materials.quantity })
       .from(materials)
@@ -267,23 +310,102 @@ app.get("/search", async (c) => {
       .where(or(ilike(vehicles.plate, like), ilike(vehicles.model, like), ilike(vehicles.driver, like), ilike(vehicles.unit, like)))
       .orderBy(vehicles.plate)
       .limit(6),
+    db
+      .select()
+      .from(activities)
+      .where(or(ilike(activities.title, like), ilike(activities.notes, like)))
+      .orderBy(desc(activities.date), activities.title)
+      .limit(8),
   ]);
-  return c.json({ materials: mats, vehicles: vehs });
+
+  const matIds = mats.map((m) => m.id);
+  const vehIds = vehs.map((v) => v.id);
+  const [matPhotos, baseVehPhotos, legacyVehPhotos] = await Promise.all([
+    matIds.length
+      ? db.select({ materialId: materialPhotos.materialId, id: materialPhotos.id }).from(materialPhotos).where(inArray(materialPhotos.materialId, matIds)).orderBy(materialPhotos.sortOrder, materialPhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db.select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id }).from(vehiclePhotos).where(inArray(vehiclePhotos.vehicleId, vehIds)).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
+          .from(photos)
+          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+          .where(inArray(inspections.vehicleId, vehIds))
+          .groupBy(inspections.vehicleId)
+      : Promise.resolve([]),
+  ]);
+
+  const matCover = new Map<number, number>();
+  for (const p of matPhotos) if (!matCover.has(p.materialId)) matCover.set(p.materialId, p.id);
+  const vehBase = new Map<number, number>();
+  for (const p of baseVehPhotos) if (!vehBase.has(p.vehicleId)) vehBase.set(p.vehicleId, p.id);
+  const vehLegacy = new Map(legacyVehPhotos.map((p) => [p.vehicleId, p.id]));
+
+  return c.json({
+    materials: mats.map((m) => ({ ...m, coverPhotoId: matCover.get(m.id) ?? null })),
+    vehicles: vehs.map((v) => {
+      const baseId = vehBase.get(v.id);
+      const legacyId = vehLegacy.get(v.id);
+      const coverPhoto = baseId ? { kind: "base" as const, id: baseId } : legacyId ? { kind: "inspection" as const, id: legacyId } : null;
+      return {
+        ...v,
+        coverPhoto,
+        coverPhotoId: coverPhoto?.id ?? null,
+        coverPhotoKind: coverPhoto?.kind ?? null,
+      };
+    }),
+    activities: acts,
+  });
+});
+
+/** Configuração global dos prazos de vistoria por seção (leitura aberta aos logados; alteração restrita a admin). */
+app.get("/settings/inspections", async (c) => {
+  return c.json({ inspectionDaysBySection: await loadInspectionDays() });
+});
+
+app.put("/settings/inspections", requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = validateInspectionDaysInput(body?.inspectionDaysBySection ?? body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+
+  const before = await loadInspectionDays();
+  const saved = await saveInspectionDays(parsed.value);
+  const changes = INSPECTION_SECTION_KEYS.filter((k) => before[k] !== saved[k]).map((k) => ({
+    field: INSPECTION_SECTION_LABELS[k],
+    from: `${before[k]} dias`,
+    to: `${saved[k]} dias`,
+  }));
+
+  if (changes.length) {
+    const user = currentUser(c);
+    await db.insert(auditLog).values({
+      userId: user.id,
+      userName: user.name,
+      action: "atualizou",
+      entity: "configuracao",
+      entityName: "Prazos de vistoria",
+      changes,
+    });
+  }
+
+  return c.json({ inspectionDaysBySection: saved });
 });
 
 /**
- * Pendências do sistema numa chamada só: retornos de material atrasados, itens em baixo estoque, vistorias atrasadas
- * (mais de OVERDUE_DAYS dias) ou nunca feitas, e saídas de material dos próximos dias. A regra de cada uma é a mesma
+ * Pendências do sistema numa chamada só: retornos de material atrasados, itens em baixo estoque ou esgotados, vistorias atrasadas
+ * ou nunca feitas, e saídas de material dos próximos dias. A regra de cada uma é a mesma
  * dos contadores das abas.
  */
 app.get("/pending", async (c) => {
   const today = todayBr();
   const soon = new Date(Date.parse(`${today}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
-  const OVERDUE_MS = 30 * 86_400_000;
   const inspSections = Object.keys(SECTIONS).filter((k) => SECTIONS[k].inspections);
   const lowSections = Object.keys(SECTIONS).filter((k) => SECTIONS[k].lowStock);
 
-  const [returns, upcoming, low, matInsp, vehInsp] = await Promise.all([
+  const [inspectionDays, returns, upcoming, low, matInsp, vehInsp] = await Promise.all([
+    loadInspectionDays(),
     db
       .select({ r: materialReservations, name: materials.name })
       .from(materialReservations)
@@ -299,8 +421,13 @@ app.get("/pending", async (c) => {
     db
       .select({ id: materials.id, name: materials.name, section: materials.section, quantity: materials.quantity, limit: materials.lowStockLimit })
       .from(materials)
-      .where(and(inArray(materials.section, lowSections), eq(materials.lowStockEnabled, true), sql`${materials.quantity} <= ${materials.lowStockLimit}`))
-      .orderBy(materials.name),
+      .where(
+        and(
+          inArray(materials.section, lowSections),
+          or(eq(materials.quantity, 0), and(eq(materials.lowStockEnabled, true), sql`${materials.quantity} <= ${materials.lowStockLimit}`)),
+        ),
+      )
+      .orderBy(materials.quantity, materials.name),
     inspSections.length
       ? db
           .select({ id: materials.id, name: materials.name, section: materials.section, last: sql<Date | null>`max(${materialInspections.inspectedAt})` })
@@ -317,8 +444,55 @@ app.get("/pending", async (c) => {
   ]);
 
   const daysAgo = (d: Date | string | null) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000) : null);
-  const lateInsp = (rows: { id: number; last: Date | string | null }[]) =>
-    rows.filter((r) => r.last === null || Date.now() - new Date(r.last).getTime() > OVERDUE_MS);
+  const lateInsp = <T extends { last: Date | string | null }>(rows: T[], limitDaysFor: (r: T) => number) =>
+    rows.filter((r) => r.last === null || Date.now() - new Date(r.last).getTime() > limitDaysFor(r) * 86_400_000);
+
+  const matLimit = (section: string) => inspectionDays[section as InspectionSectionKey] ?? SECTIONS[section]?.inspectionDays ?? 30;
+  const vehLimit = inspectionDays.plotagens ?? 30;
+
+  const lateMats = lateInsp(matInsp as { id: number; name: string; section: string; last: Date | string | null }[], (m) => matLimit(m.section))
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      section: m.section,
+      days: daysAgo(m.last),
+      overdueDays: matLimit(m.section),
+    }))
+    .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999));
+  const lateVehs = lateInsp(vehInsp as { id: number; plate: string; model: string; last: Date | string | null }[], () => vehLimit)
+    .map((v) => ({ id: v.id, plate: v.plate, model: v.model, days: daysAgo(v.last), overdueDays: vehLimit }))
+    .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999));
+
+  const matIds = [...new Set([
+    ...returns.map((x) => x.r.materialId),
+    ...upcoming.map((x) => x.r.materialId),
+    ...low.map((x) => x.id),
+    ...lateMats.map((x) => x.id),
+  ])];
+  const vehIds = lateVehs.map((x) => x.id);
+
+  const [matPhotos, baseVehPhotos, legacyVehPhotos] = await Promise.all([
+    matIds.length
+      ? db.select({ materialId: materialPhotos.materialId, id: materialPhotos.id }).from(materialPhotos).where(inArray(materialPhotos.materialId, matIds)).orderBy(materialPhotos.sortOrder, materialPhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db.select({ vehicleId: vehiclePhotos.vehicleId, id: vehiclePhotos.id }).from(vehiclePhotos).where(inArray(vehiclePhotos.vehicleId, vehIds)).orderBy(vehiclePhotos.sortOrder, vehiclePhotos.id)
+      : Promise.resolve([]),
+    vehIds.length
+      ? db
+          .select({ vehicleId: inspections.vehicleId, id: sql<number>`min(${photos.id})::int` })
+          .from(photos)
+          .innerJoin(inspections, eq(photos.inspectionId, inspections.id))
+          .where(inArray(inspections.vehicleId, vehIds))
+          .groupBy(inspections.vehicleId)
+      : Promise.resolve([]),
+  ]);
+
+  const matCover = new Map<number, number>();
+  for (const p of matPhotos) if (!matCover.has(p.materialId)) matCover.set(p.materialId, p.id);
+  const vehBase = new Map<number, number>();
+  for (const p of baseVehPhotos) if (!vehBase.has(p.vehicleId)) vehBase.set(p.vehicleId, p.id);
+  const vehLegacy = new Map(legacyVehPhotos.map((p) => [p.vehicleId, p.id]));
 
   return c.json({
     returns: returns.map(({ r, name }) => ({
@@ -330,15 +504,29 @@ app.get("/pending", async (c) => {
       startDate: r.startDate,
       endDate: r.endDate,
       daysLate: Math.max(1, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r.endDate}T00:00:00Z`)) / 86_400_000)),
+      coverPhotoId: matCover.get(r.materialId) ?? null,
     })),
-    upcoming: upcoming.map(({ r, name }) => ({ reservationId: r.id, materialId: r.materialId, materialName: name, quantity: r.quantity, eventTitle: r.eventTitle, startDate: r.startDate, endDate: r.endDate })),
-    lowStock: low,
-    materialInspections: lateInsp(matInsp as any)
-      .map((m: any) => ({ id: m.id, name: m.name, section: m.section, days: daysAgo(m.last) }))
-      .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
-    vehicleInspections: lateInsp(vehInsp as any)
-      .map((v: any) => ({ id: v.id, plate: v.plate, model: v.model, days: daysAgo(v.last) }))
-      .sort((a, b) => (b.days ?? 99999) - (a.days ?? 99999)),
+    upcoming: upcoming.map(({ r, name }) => ({
+      reservationId: r.id,
+      materialId: r.materialId,
+      materialName: name,
+      quantity: r.quantity,
+      eventTitle: r.eventTitle,
+      startDate: r.startDate,
+      endDate: r.endDate,
+      coverPhotoId: matCover.get(r.materialId) ?? null,
+    })),
+    lowStock: low.map((m) => ({ ...m, coverPhotoId: matCover.get(m.id) ?? null })),
+    materialInspections: lateMats.map((m) => ({ ...m, coverPhotoId: matCover.get(m.id) ?? null })),
+    vehicleInspections: lateVehs.map((v) => {
+      const baseId = vehBase.get(v.id);
+      const legacyId = vehLegacy.get(v.id);
+      return {
+        ...v,
+        coverPhotoId: baseId ?? legacyId ?? null,
+        coverPhotoKind: baseId ? ("base" as const) : legacyId ? ("inspection" as const) : undefined,
+      };
+    }),
   });
 });
 
@@ -497,7 +685,7 @@ const materialFields = (body: any, partial: boolean, section: string) => {
 
 type MovementResult = { ok: true; movement: typeof stockMovements.$inferSelect } | { ok: false; status: 400 | 404 | 409; error: string };
 
-/** Aplica uma entrada/saída de forma atômica (o saldo nunca fica negativo) e registra no histórico. */
+/** Aplica uma entrada/saída de forma atômica via CTE única (o saldo nunca fica negativo e sempre gera histórico). */
 async function applyMovement(input: {
   materialId: number;
   type: unknown;
@@ -511,24 +699,34 @@ async function applyMovement(input: {
   if (!type) return { ok: false, status: 400, error: "Escolha entrada ou saída." };
   if (!Number.isFinite(qty) || qty < 1 || qty > 1_000_000) return { ok: false, status: 400, error: "Informe uma quantidade maior que zero." };
 
-  const [item] = await db.select().from(materials).where(eq(materials.id, input.materialId));
-  if (!item || !SECTIONS[item.section]?.movements) return { ok: false, status: 404, error: "Item não encontrado." };
-
+  const movementSections = Object.keys(SECTIONS).filter((k) => SECTIONS[k].movements);
   const delta = type === "entrada" ? qty : -qty;
-  const [updated] = await db
-    .update(materials)
-    .set({ quantity: sql`${materials.quantity} + ${delta}`, updatedAt: new Date() })
-    .where(and(eq(materials.id, item.id), sql`${materials.quantity} + ${delta} >= 0`))
-    .returning({ quantity: materials.quantity });
-  if (!updated) {
-    const [now] = await db.select({ quantity: materials.quantity }).from(materials).where(eq(materials.id, item.id));
-    return { ok: false, status: 409, error: `Saldo insuficiente: há ${now?.quantity ?? 0} em estoque.` };
+  const [row] = rowsOf(
+    await db.execute(sql`
+      WITH u AS (
+        UPDATE materials
+        SET quantity = quantity + ${delta}::int, updated_at = now()
+        WHERE id = ${input.materialId}::int
+          AND section = ANY(ARRAY[${sql.join(movementSections.map((s) => sql`${s}::text`), sql`, `)}])
+          AND quantity + ${delta}::int >= 0
+        RETURNING id, quantity
+      ), m AS (
+        INSERT INTO stock_movements (material_id, type, quantity, balance_after, person, notes, source)
+        SELECT id, ${type}::text, ${qty}::int, quantity, ${input.person}::text, ${input.notes}::text, ${input.source}::text
+        FROM u
+        RETURNING id, material_id AS "materialId", type, quantity, balance_after AS "balanceAfter", person, notes, source, created_at AS "createdAt"
+      )
+      SELECT * FROM m
+    `),
+  );
+
+  if (!row) {
+    const [item] = await db.select({ section: materials.section, quantity: materials.quantity }).from(materials).where(eq(materials.id, input.materialId));
+    if (!item || !SECTIONS[item.section]?.movements) return { ok: false, status: 404, error: "Item não encontrado." };
+    return { ok: false, status: 409, error: `Saldo insuficiente: há ${item.quantity} em estoque.` };
   }
-  const [movement] = await db
-    .insert(stockMovements)
-    .values({ materialId: item.id, type, quantity: qty, balanceAfter: updated.quantity, person: input.person, notes: input.notes, source: input.source })
-    .returning();
-  return { ok: true, movement };
+
+  return { ok: true, movement: row as typeof stockMovements.$inferSelect };
 }
 
 /** Data de hoje (AAAA-MM-DD) no fuso de Brasília — as datas de reserva são texto, sem fuso. */
@@ -667,55 +865,103 @@ async function validateEventLinks(raw: unknown, dates?: { date: string; endDate:
 }
 
 /**
- * Salva a baixa dos itens de um evento recém-criado.
+ * Salva a baixa e as reservas dos itens de um evento recém-criado em uma CTE única atômica.
  * Consumíveis e brindes: baixa definitiva (saída única, sem devolução). Materiais de MKT: reservados só nas datas do evento
- * (o saldo não é descontado) e "Reservados" até a confirmação manual de retorno. Se algum item falhar, tudo é desfeito.
+ * (o saldo não é descontado) até a confirmação manual de retorno. Se qualquer item falhar, nenhuma alteração é aplicada.
  */
 async function applyEventLinks(
   links: { materialId: number; quantity: number; name: string; section: string }[],
   activity: { id: number; title: string; date: string; endDate: string | null },
   person: string,
 ) {
-  const done: { link: (typeof links)[number]; reservationId?: number }[] = [];
-  const summary: string[] = [];
-  const rollback = async () => {
-    for (const d of done) {
-      if (d.reservationId) {
-        // Reserva por data não mexeu no saldo: basta apagá-la.
-        await db.delete(materialReservations).where(eq(materialReservations.id, d.reservationId));
-        continue;
-      }
-      await applyMovement({ materialId: d.link.materialId, type: "entrada", quantity: d.link.quantity, person, notes: `Estorno — falha ao salvar o evento ${activity.title}`, source: "app" });
-    }
-  };
-  for (const link of links) {
-    let failure: { status: 400 | 404 | 409; error: string } | null = null;
-    if (SECTIONS[link.section]?.reservations) {
-      const r = await reserveMaterial({
-        materialId: link.materialId,
-        activityId: activity.id,
-        eventTitle: activity.title,
-        quantity: link.quantity,
-        startDate: activity.date,
-        endDate: activity.endDate ?? activity.date,
-        person,
-      }).catch(() => ({ ok: false as const, status: 400 as const, error: "Não foi possível reservar o item." }));
-      if (r.ok) {
-        done.push({ link, reservationId: r.reservation.id });
-        summary.push(`${link.quantity}× ${link.name} (reservado)`);
-      } else failure = r;
-    } else {
-      const r = await applyMovement({ materialId: link.materialId, type: "saida", quantity: link.quantity, person, notes: `Evento — ${activity.title}`, source: "app" });
-      if (r.ok) {
-        done.push({ link });
-        summary.push(`${link.quantity}× ${link.name} (baixa)`);
-      } else failure = r;
-    }
-    if (failure) {
-      await rollback();
-      return { ok: false as const, status: failure.status, error: `${link.name}: ${failure.error}` };
-    }
+  if (!links.length) return { ok: true as const, summary: [] as string[] };
+  const start = activity.date;
+  const end = activity.endDate ?? activity.date;
+  if (dayNum(end) - dayNum(start) + 1 > MAX_RESERVATION_DAYS) {
+    return { ok: false as const, status: 400 as const, error: "Período de reserva longo demais." };
   }
+
+  const stockLinks = links.filter((l) => !SECTIONS[l.section]?.reservations);
+  const resLinks = links.filter((l) => SECTIONS[l.section]?.reservations);
+  const movNote = `Evento — ${activity.title}`;
+
+  const [row] = rowsOf(
+    await db.execute(sql`
+      WITH
+        sl AS (
+          SELECT id, qty FROM jsonb_to_recordset(${JSON.stringify(stockLinks.map((l) => ({ id: l.materialId, qty: l.quantity })))}::jsonb) AS x(id int, qty int)
+        ),
+        rl AS (
+          SELECT id, qty FROM jsonb_to_recordset(${JSON.stringify(resLinks.map((l) => ({ id: l.materialId, qty: l.quantity })))}::jsonb) AS x(id int, qty int)
+        ),
+        ok_stock AS (
+          SELECT count(*)::int AS n
+          FROM sl
+          JOIN materials m ON m.id = sl.id
+          WHERE m.quantity >= sl.qty
+        ),
+        ok_res AS (
+          SELECT count(*)::int AS n
+          FROM rl
+          JOIN materials m ON m.id = rl.id
+          WHERE COALESCE((
+            SELECT MAX(day_total) FROM (
+              SELECT SUM(r.quantity) AS day_total
+              FROM generate_series(${start}::date, ${end}::date, '1 day') d(day)
+              JOIN material_reservations r
+                ON r.material_id = m.id
+               AND r.status = 'reservado'
+               AND r.start_date::date <= d.day
+               AND r.end_date::date >= d.day
+              GROUP BY d.day
+            ) peaks
+          ), 0) + rl.qty <= m.quantity
+        ),
+        gate AS (
+          SELECT ((SELECT n FROM ok_stock) = ${stockLinks.length} AND (SELECT n FROM ok_res) = ${resLinks.length}) AS ok
+        ),
+        upd AS (
+          UPDATE materials m
+          SET quantity = m.quantity - sl.qty, updated_at = now()
+          FROM sl, gate
+          WHERE gate.ok AND m.id = sl.id AND m.quantity >= sl.qty
+          RETURNING m.id, m.quantity, sl.qty
+        ),
+        ins_mov AS (
+          INSERT INTO stock_movements (material_id, type, quantity, balance_after, person, notes, source)
+          SELECT id, 'saida', qty, quantity, ${person}::text, ${movNote}::text, 'app'
+          FROM upd
+          RETURNING id
+        ),
+        ins_res AS (
+          INSERT INTO material_reservations (material_id, activity_id, event_title, quantity, start_date, end_date, reserved_by)
+          SELECT rl.id, ${activity.id}::int, ${activity.title}::text, rl.qty, ${start}::text, ${end}::text, ${person}::text
+          FROM rl, gate
+          WHERE gate.ok
+          RETURNING id
+        )
+      SELECT
+        (SELECT ok FROM gate) AS ok,
+        (SELECT count(*)::int FROM ins_mov) AS movs,
+        (SELECT count(*)::int FROM ins_res) AS ress
+    `),
+  );
+
+  if (!row?.ok || Number(row.movs) !== stockLinks.length || Number(row.ress) !== resLinks.length) {
+    const check = await validateEventLinks(
+      links.map((l) => ({ materialId: l.materialId, quantity: l.quantity })),
+      { date: start, endDate: activity.endDate },
+    );
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: !check.ok ? check.error : "Saldo ou disponibilidade insuficiente para um dos itens.",
+    };
+  }
+
+  const summary = links.map((l) =>
+    SECTIONS[l.section]?.reservations ? `${l.quantity}× ${l.name} (reservado)` : `${l.quantity}× ${l.name} (baixa)`,
+  );
   return { ok: true as const, summary };
 }
 
@@ -801,7 +1047,8 @@ app.get("/materials", async (c) => {
     }
   }
 
-  return c.json(
+  return jsonWithEtag(
+    c,
     all.map((m) => {
       const ids = byMaterial.get(m.id) ?? [];
       const latest = latestByMaterial.get(m.id);
@@ -828,21 +1075,42 @@ app.post("/materials", async (c) => {
   const values = materialFields(body, false, section);
   if (!values.name) return c.json({ error: "O nome é obrigatório." }, 400);
   if (values.lowStockEnabled && values.lowStockLimit == null) return c.json({ error: "Informe o limite do alerta de baixo estoque." }, 400);
+
+  if (SECTIONS[section].movements && (values.quantity ?? 0) > 0) {
+    const qty = values.quantity ?? 0;
+    const person = currentUser(c).name;
+    const [created] = rowsOf(
+      await db.execute(sql`
+        WITH c AS (
+          INSERT INTO materials (section, name, category, condition, quantity, location, notes, low_stock_enabled, low_stock_limit)
+          VALUES (
+            ${section}::text,
+            ${values.name}::text,
+            ${values.category ?? "outro"}::text,
+            ${values.condition ?? "bom"}::text,
+            ${qty}::int,
+            ${values.location ?? ""}::text,
+            ${values.notes ?? ""}::text,
+            ${values.lowStockEnabled ?? false}::boolean,
+            ${values.lowStockLimit ?? null}::int
+          )
+          RETURNING id, section, name, category, condition, quantity, location, notes, low_stock_enabled AS "lowStockEnabled", low_stock_limit AS "lowStockLimit", created_at AS "createdAt", updated_at AS "updatedAt"
+        ), m AS (
+          INSERT INTO stock_movements (material_id, type, quantity, balance_after, person, notes, source)
+          SELECT id, 'entrada', quantity, quantity, ${person}::text, 'Estoque inicial', 'app'
+          FROM c
+          RETURNING id
+        )
+        SELECT * FROM c
+      `),
+    );
+    return c.json(created, 201);
+  }
+
   const [created] = await db
     .insert(materials)
     .values({ ...(values as typeof materials.$inferInsert), section })
     .returning();
-  if (SECTIONS[section].movements && created.quantity > 0) {
-    await db.insert(stockMovements).values({
-      materialId: created.id,
-      type: "entrada",
-      quantity: created.quantity,
-      balanceAfter: created.quantity,
-      person: currentUser(c).name,
-      notes: "Estoque inicial",
-      source: "app",
-    });
-  }
   return c.json(created, 201);
 });
 
@@ -901,7 +1169,7 @@ app.delete("/materials/:id", async (c) => {
     .innerJoin(materialInspections, eq(materialInspectionPhotos.inspectionId, materialInspections.id))
     .where(eq(materialInspections.materialId, id));
   await db.delete(materials).where(eq(materials.id, id));
-  await Promise.all([...rows, ...inspectionRows].map((r) => photoStore.delete(r.blobKey)));
+  await deleteBlobs([...rows, ...inspectionRows].map((r) => r.blobKey));
   return c.json({ ok: true });
 });
 
@@ -996,7 +1264,7 @@ app.delete("/material-inspections/:id", async (c) => {
   const [insp] = await db.select({ materialId: materialInspections.materialId }).from(materialInspections).where(eq(materialInspections.id, id));
   const rows = await db.select({ blobKey: materialInspectionPhotos.blobKey }).from(materialInspectionPhotos).where(eq(materialInspectionPhotos.inspectionId, id));
   await db.delete(materialInspections).where(eq(materialInspections.id, id));
-  await Promise.all(rows.map((r) => photoStore.delete(r.blobKey)));
+  await deleteBlobs(rows.map((r) => r.blobKey));
   if (insp) await syncMaterialCondition(insp.materialId);
   return c.json({ ok: true });
 });

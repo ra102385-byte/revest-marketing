@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Kanban, Settings, User, Users, X } from "lucide-react";
+import { Bell, ClipboardCheck, Kanban, Settings, User, Users, X } from "lucide-react";
 import { api, type ActivityType } from "../api";
 import { useAuth } from "../auth";
 import { usePreferences } from "../preferences";
 import { useConfirm } from "./confirm";
 import { DEFAULT_TRELLO_CONFIG, type TrelloSyncConfig } from "../trello";
 import { useBodyScrollLock } from "./scrollLock";
+import { InspectionsTab } from "./settings/InspectionsTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { PreferencesTab } from "./settings/PreferencesTab";
 import type { TabHandle } from "./settings/types";
 import { UsersTab } from "./settings/UsersTab";
 import { TrelloSettingsTab } from "./TrelloSettingsTab";
 
-type TabKey = "prefs" | "users" | "notif" | "trello";
+type TabKey = "prefs" | "users" | "notif" | "inspections" | "trello";
 
 export const TRELLO_STORAGE_KEY = "revest:trello-sync-config:v1";
 export const TRELLO_ITEMS_STORAGE_KEY = "revest:trello-sync-items:v1";
@@ -93,10 +94,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [trelloDirty, setTrelloDirty] = useState(false);
   const prefsRef = useRef<TabHandle>(null);
   const notifRef = useRef<TabHandle>(null);
+  const inspectionsRef = useRef<TabHandle>(null);
   useBodyScrollLock();
 
   const hasUnsaved = useCallback(
-    () => !!prefsRef.current?.isDirty?.() || !!notifRef.current?.isDirty?.() || trelloDirty,
+    () => !!prefsRef.current?.isDirty?.() || !!notifRef.current?.isDirty?.() || !!inspectionsRef.current?.isDirty?.() || trelloDirty,
     [trelloDirty],
   );
 
@@ -139,6 +141,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     { key: "prefs", label: "Preferências", icon: <User size={16} /> },
     { key: "users", label: "Usuários", icon: <Users size={16} />, admin: true },
     { key: "notif", label: "Notificações", icon: <Bell size={16} />, admin: true },
+    { key: "inspections", label: "Vistorias", icon: <ClipboardCheck size={16} />, admin: true },
     { key: "trello", label: "Trello", icon: <Kanban size={16} />, admin: true },
   ];
   const shown = tabs.filter((t) => !t.admin || isAdmin);
@@ -208,8 +211,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       setTrelloDirty(false);
       return;
     }
-    const ok = await (tab === "prefs" ? prefsRef.current?.save() : notifRef.current?.save());
-    if (ok && tab === "prefs") onClose(); // preferências aplicadas: fecha; notificações e trello ficam abertos para conferir
+    const ok = await (
+      tab === "prefs"
+        ? prefsRef.current?.save()
+        : tab === "inspections"
+          ? inspectionsRef.current?.save()
+          : notifRef.current?.save()
+    );
+    if (ok && tab === "prefs") onClose(); // preferências aplicadas: fecha; notificações, vistorias e trello ficam abertos para conferir
   }
 
   return (
@@ -249,6 +258,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
               <NotificationsTab ref={notifRef} onBusy={setBusy} />
             </div>
           )}
+          {isAdmin && visited.has("inspections") && (
+            <div hidden={tab !== "inspections"}>
+              <InspectionsTab ref={inspectionsRef} onBusy={setBusy} />
+            </div>
+          )}
           {isAdmin && visited.has("trello") && (
             <div hidden={tab !== "trello"}>
               <TrelloSettingsTab value={trelloConfig} types={types} onChange={handleTrelloChange} onSyncNow={syncTrelloNow} />
@@ -257,10 +271,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <footer className="st-foot">
-          {/* "Restaurar padrões" existe só na aba Preferências (nunca reseta configuração global). */}
+          {/* "Restaurar padrões" existe na aba Preferências (pessoais) e "Restaurar padrão" na aba Vistorias (30d / 90d). */}
           {tab === "prefs" ? (
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => prefsRef.current?.restore?.()}>
               Restaurar padrões
+            </button>
+          ) : tab === "inspections" ? (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => inspectionsRef.current?.restore?.()}>
+              Restaurar padrão
             </button>
           ) : tab === "trello" && trelloSavedAt ? (
             <span className="st-note" role="status" aria-live="polite">

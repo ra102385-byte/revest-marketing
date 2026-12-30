@@ -1,4 +1,4 @@
-import type { Angle, Condition, MaterialCategory, MaterialCondition, SectionKey } from "./lib";
+import type { Angle, Condition, InspectionDaysBySection, MaterialCategory, MaterialCondition, SectionKey } from "./lib";
 import { compressImage } from "./lib";
 
 export type Vehicle = {
@@ -169,7 +169,8 @@ export type NotificationSettingsInput = Partial<Omit<NotificationSettings, "hasT
   emailApiKey?: string;
   smtpPass?: string;
 };
-export type AuthStatus = { user: AppUser | null; needsSetup: boolean };
+export type AuthStatus = { user: AppUser | null; needsSetup: boolean; inspectionDaysBySection?: InspectionDaysBySection };
+export type InspectionSettings = { inspectionDaysBySection: InspectionDaysBySection };
 
 export type ActivityType = {
   /** Quantas atividades usam este tipo (só na listagem de tipos). */
@@ -208,7 +209,7 @@ export type AuditEntry = {
   userName: string;
   /** criou | editou | excluiu | importou, ou texto livre (ex.: "adicionou foto") nas ações de materiais e veículos. */
   action: string;
-  entity: "atividade" | "tipo" | "material" | "veiculo";
+  entity: "atividade" | "tipo" | "material" | "veiculo" | "configuracao";
   entityName: string;
   changes: { field: string; from: string; to: string }[];
   createdAt: string;
@@ -234,8 +235,8 @@ export type PendingData = {
   returns: PendingReservation[];
   upcoming: PendingReservation[];
   lowStock: { id: number; name: string; section: SectionKey; quantity: number; limit: number | null; coverPhotoId?: number | null }[];
-  materialInspections: { id: number; name: string; section: SectionKey; days: number | null; coverPhotoId?: number | null }[];
-  vehicleInspections: { id: number; plate: string; model: string; days: number | null; coverPhotoId?: number | null; coverPhotoKind?: "base" | "inspection" }[];
+  materialInspections: { id: number; name: string; section: SectionKey; days: number | null; overdueDays?: number; coverPhotoId?: number | null }[];
+  vehicleInspections: { id: number; plate: string; model: string; days: number | null; overdueDays?: number; coverPhotoId?: number | null; coverPhotoKind?: "base" | "inspection" }[];
 };
 
 export type VehicleInput = Pick<Vehicle, "plate" | "model" | "unit" | "driver" | "notes">;
@@ -419,6 +420,9 @@ export const api = {
 
   notificationSettings: () => request<NotificationSettings | { whatsappEnabled: boolean; emailEnabled: boolean }>("/api/notifications/settings"),
   saveNotificationSettings: (input: NotificationSettingsInput) => request<NotificationSettings>("/api/notifications/settings", json("PUT", input)),
+  inspectionSettings: () => request<InspectionSettings>("/api/settings/inspections"),
+  saveInspectionSettings: (inspectionDaysBySection: InspectionDaysBySection) =>
+    request<InspectionSettings>("/api/settings/inspections", json("PUT", { inspectionDaysBySection })),
   testWhatsapp: (input: { testPhone: string; phoneNumberId?: string; templateName?: string; accessToken?: string }) =>
     request<{ ok: true; messageId: string | null }>("/api/notifications/test", json("POST", input)),
   testEmail: (input: { testEmail: string; provider?: "resend" | "smtp"; from?: string; apiKey?: string; smtpHost?: string; smtpPort?: number; smtpSecure?: boolean; smtpUser?: string; smtpPass?: string }) =>
@@ -434,11 +438,13 @@ export const api = {
   updateActivity: (id: number, input: Partial<ActivityInput>) => request<Activity>(`/api/calendar/activities/${id}`, json("PATCH", input)),
   setActivityDone: (id: number, date: string, value: boolean) =>
     request<Activity>(`/api/calendar/activities/${id}`, json("PATCH", { done: { date, value } })),
+  setActivityDoneBatch: (id: number, dates: string[], value: boolean) =>
+    request<Activity>(`/api/calendar/activities/${id}`, json("PATCH", { done: { dates, value } })),
   deleteActivity: (id: number) => request(`/api/calendar/activities/${id}`, { method: "DELETE" }),
   seedBirthdays: () => request<{ added: number; skipped: number }>("/api/calendar/birthdays/seed", { method: "POST" }),
   importBirthdays: (text: string) =>
     request<{ added: number; skipped: number; invalid: string[] }>("/api/calendar/birthdays/import", json("POST", { text })),
-  search: (q: string) => request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),
+  search: (q: string, signal?: AbortSignal) => request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`, { signal }),
   pending: () => request<PendingData>("/api/pending"),
   /** Quem alterou e quando: histórico de um material ou veículo. */
   itemHistory: (entity: "material" | "veiculo", id: number) => request<AuditEntry[]>(`/api/item-history?entity=${entity}&id=${id}`),

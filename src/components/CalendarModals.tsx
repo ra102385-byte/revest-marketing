@@ -20,9 +20,14 @@ export function spanDays(start: string, end?: string | null, cap = 400): string[
   return out;
 }
 
-/** Marca/desmarca a conclusão em todos os dias, um após o outro (em sequência para não perder escritas na mesma atividade). */
+/** Marca/desmarca a conclusão em todos os dias em uma única requisição em lote. */
 export async function setDoneSpan(id: number, days: string[], value: boolean) {
-  for (const d of days) await api.setActivityDone(id, d, value);
+  if (!days.length) return;
+  if (days.length === 1) {
+    await api.setActivityDone(id, days[0], value);
+    return;
+  }
+  await api.setActivityDoneBatch(id, days, value);
 }
 
 export function ActivityForm({
@@ -783,7 +788,7 @@ export function HistoryModal({ onClose }: { onClose: () => void }) {
 
   const ITEM_LABEL: Record<string, string> = { material: "o material", veiculo: "a plotagem" };
   const BASIC = ["criou", "editou", "excluiu", "importou"];
-  const what = (e: AuditEntry) => (e.action === "importou" ? "" : e.entity === "tipo" ? " o tipo" : e.entity === "material" || e.entity === "veiculo" ? ` ${ITEM_LABEL[e.entity]}` : " a atividade");
+  const what = (e: AuditEntry) => (e.action === "importou" ? "" : e.entity === "tipo" ? " o tipo" : e.entity === "configuracao" ? " a configuração" : e.entity === "material" || e.entity === "veiculo" ? ` ${ITEM_LABEL[e.entity]}` : " a atividade");
 
   return (
     <Modal title="Histórico de edições" subtitle="Quem criou, editou ou excluiu o quê — mais recentes primeiro" onClose={onClose} wide>

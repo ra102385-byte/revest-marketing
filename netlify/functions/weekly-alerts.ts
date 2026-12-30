@@ -7,11 +7,10 @@ import { sendEmail, sendWhatsAppTemplate } from "../server/mailer.ts";
 
 /**
  * Resumo semanal de pendências (WhatsApp e/ou e-mail). A Netlify só aceita o cron fixo no código, então a função dispara
- * a cada hora e só age quando o dia/horário (fuso de Brasília) é o configurado na aba Notificações. Fora do horário ela
- * faz uma única leitura da linha de configuração e encerra. Para gastar ainda menos, troque o cron por um fixo
- * (ex.: "0 11 * * 1" = segunda, 08:00 em Brasília) — nesse caso dia/horário da tela deixam de valer.
+ * de hora em hora em horário comercial (segunda a sexta, 08h–18h BRT = 11–21 UTC) e só age quando o dia/horário
+ * (fuso de Brasília) é o configurado na aba Notificações. Fora da janela da loja não há invocações nem cold starts.
  */
-export const config: Config = { schedule: "0 * * * *" };
+export const config: Config = { schedule: "0 11-21 * * 1-5" };
 
 const sentRecently = (d: Date | null) => !!d && Date.now() - d.getTime() < 20 * 3_600_000; // evita duplicar se o cron repetir
 

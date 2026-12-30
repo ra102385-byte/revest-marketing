@@ -4,6 +4,7 @@ import { count, eq, sql } from "drizzle-orm";
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { db } from "../../db/index.ts";
 import { appSettings, users } from "../../db/schema.ts";
+import { loadInspectionDays } from "./inspection-days.ts";
 
 export type Role = "admin" | "editor";
 export type SessionUser = { id: number; name: string; username: string; role: Role };
@@ -207,12 +208,13 @@ const normalizeUsername = (v: unknown) => str(v, 40).toLowerCase().replace(/\s+/
 export function authRoutes(app: Hono<Env>) {
   app.get("/auth/status", async (c) => {
     try {
-      // Com sessão válida não há o que conferir no banco: abrir o app logado não gera nenhuma consulta.
+      // Com sessão válida não há o que conferir na tabela users: abrir o app logado faz apenas a leitura dos prazos globais.
       const user = c.get("user");
-      if (user) return c.json({ user, needsSetup: false });
+      const inspectionDaysBySection = await loadInspectionDays();
+      if (user) return c.json({ user, needsSetup: false, inspectionDaysBySection });
       await ensureDefaultAdmin();
       const [{ total }] = usersExist ? [{ total: 1 }] : await db.select({ total: count() }).from(users);
-      return c.json({ user: null, needsSetup: total === 0 });
+      return c.json({ user: null, needsSetup: total === 0, inspectionDaysBySection });
     } catch (err) {
       console.error("Falha ao consultar a tabela users:", err);
       const text = String((err as any)?.message ?? "") + String((err as any)?.cause?.message ?? "");

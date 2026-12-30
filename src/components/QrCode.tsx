@@ -16,7 +16,7 @@ export function QrSvg({ text, className }: { text: string; className?: string })
   );
 }
 
-function printSheet() {
+export function printQrSheet() {
   document.body.classList.add("printing-qr");
   const done = () => {
     document.body.classList.remove("printing-qr");
@@ -69,7 +69,7 @@ export function QrWithdrawModal({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn btn-ghost" onClick={copy}>
             {copied ? <Check size={17} /> : <Copy size={17} />} {copied ? "Copiado" : "Copiar link"}
           </button>
-          <button type="button" className="btn btn-primary" onClick={printSheet}>
+          <button type="button" className="btn btn-primary" onClick={printQrSheet}>
             <Printer size={17} /> Imprimir
           </button>
         </div>

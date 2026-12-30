@@ -285,11 +285,32 @@ export function calendarRoutes(app: Hono<Env>, eventLinks: EventLinks) {
     const [before] = await db.select().from(activities).where(eq(activities.id, id));
     if (!before) return c.json({ error: "Atividade não encontrada." }, 404);
 
-    /* Marcar/desmarcar uma ocorrência como concluída (operação atômica evita perder cliques simultâneos) */
+    /* Marcar/desmarcar uma ou várias ocorrências como concluídas */
     if (body.done) {
+      const value = !!body.done.value;
+      if (Array.isArray(body.done.dates)) {
+        const rawDates: string[] = (body.done.dates as unknown[])
+          .map((d) => isoDate(d))
+          .filter((d): d is string => Boolean(d));
+        const uniqueDates: string[] = [...new Set(rawDates)];
+        if (!uniqueDates.length) return c.json({ error: "Data inválida." }, 400);
+        const current = before.doneDates ?? [];
+        const nextDone = value
+          ? [...new Set([...current, ...uniqueDates])]
+          : current.filter((d) => !uniqueDates.includes(d));
+        const [updated] = await db
+          .update(activities)
+          .set({ doneDates: nextDone, updatedAt: new Date() })
+          .where(eq(activities.id, id))
+          .returning();
+        await log(user, "editou", "atividade", before.title, [
+          { field: "Concluída", from: value ? "(vazio)" : "Sim", to: value ? "Sim" : "(vazio)" },
+        ]);
+        return c.json(updated);
+      }
+
       const date = isoDate(body.done.date);
       if (!date) return c.json({ error: "Data inválida." }, 400);
-      const value = !!body.done.value;
       const doneExpr = value
         ? sql`array(select distinct unnest(array_append(${activities.doneDates}, ${date})))`
         : sql`array_remove(${activities.doneDates}, ${date})`;

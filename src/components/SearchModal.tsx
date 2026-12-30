@@ -161,18 +161,19 @@ export function SearchModal({ onClose, anchorRef }: { onClose: () => void; ancho
       return;
     }
 
+    const controller = new AbortController();
     setLoading(true);
     const timer = window.setTimeout(() => {
       api
-        .search(trimmed)
+        .search(trimmed, controller.signal)
         .then((res) => {
           if (reqIdRef.current !== myReq) return;
           setMaterials(Array.isArray(res.materials) ? res.materials : []);
           setVehicles(Array.isArray(res.vehicles) ? res.vehicles : []);
           setActivities(Array.isArray(res.activities) ? res.activities : []);
         })
-        .catch(() => {
-          if (reqIdRef.current !== myReq) return;
+        .catch((err) => {
+          if (err?.name === "AbortError" || reqIdRef.current !== myReq) return;
           setMaterials([]);
           setVehicles([]);
           setActivities([]);
@@ -184,6 +185,7 @@ export function SearchModal({ onClose, anchorRef }: { onClose: () => void; ancho
 
     return () => {
       window.clearTimeout(timer);
+      controller.abort();
     };
   }, [query]);
 

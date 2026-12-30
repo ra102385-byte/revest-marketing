@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Download, FileSpreadsheet, FileText, PackageCheck } from "lucide-react";
-import { fetchExportDataset } from "../lib/io/adapters";
+import { fetchExportDataset, filterExportDataset } from "../lib/io/adapters";
 import { copyToClipboard, downloadTextFile, formatExportOutput, type ExportDataset } from "../lib/io/exporters";
 import { MATERIAL_SUBTABS, type ExportScope, type MaterialSubtab } from "../lib/io/types";
 import { useToast } from "./toast";
@@ -25,7 +25,7 @@ export function UniversalExportModal({ onClose }: { onClose: () => void }) {
   const [subtab, setSubtab] = useState<MaterialSubtab | "all">("all");
   const [format, setFormat] = useState<"json" | "csv" | "tsv">("json");
 
-  const [dataset, setDataset] = useState<ExportDataset | null>(null);
+  const [fullDataset, setFullDataset] = useState<ExportDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -34,9 +34,9 @@ export function UniversalExportModal({ onClose }: { onClose: () => void }) {
     let alive = true;
     setLoading(true);
     setError("");
-    fetchExportDataset(scope, subtab)
+    fetchExportDataset("all", "all")
       .then((d) => {
-        if (alive) setDataset(d);
+        if (alive) setFullDataset(d);
       })
       .catch((e) => {
         if (alive) setError((e as Error).message || "Não foi possível carregar os dados para exportação.");
@@ -47,7 +47,12 @@ export function UniversalExportModal({ onClose }: { onClose: () => void }) {
     return () => {
       alive = false;
     };
-  }, [scope, subtab]);
+  }, []);
+
+  const dataset = useMemo(() => {
+    if (!fullDataset) return null;
+    return filterExportDataset(fullDataset, scope, subtab);
+  }, [fullDataset, scope, subtab]);
 
   const output = useMemo(() => {
     if (!dataset) return null;

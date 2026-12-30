@@ -48,8 +48,34 @@ export const relativeDays = (iso: string) => {
   return `há ${y} ${y === 1 ? "ano" : "anos"}`;
 };
 
-/** Vistoria com mais de 30 dias é considerada atrasada (Plotagens e Comunicação visual). */
+/** Vistoria padrão com mais de 30 dias é considerada atrasada (Plotagens e Comunicação visual); Materiais de MKT usa 90 dias. */
 export const OVERDUE_DAYS = 30;
+export type InspectionSectionKey = "comunicacao_visual" | "materiais" | "plotagens";
+export type InspectionDaysBySection = Record<InspectionSectionKey, number>;
+export const DEFAULT_INSPECTION_DAYS: InspectionDaysBySection = {
+  comunicacao_visual: 30,
+  materiais: 90,
+  plotagens: 30,
+};
+
+/**
+ * Retorna o prazo em dias para considerar a vistoria atrasada.
+ * Aceita a configuração da seção (`SectionConfig`) ou a chave (`"plotagens"` / `SectionKey`) e um mapa opcional
+ * vindo do servidor (`inspectionDaysBySection`), mantendo os padrões atuais como fallback (30d / 90d).
+ */
+export function sectionInspectionDays(
+  s: Pick<SectionConfig, "key" | "inspectionDays"> | Pick<SectionConfig, "inspectionDays"> | InspectionSectionKey,
+  configured?: Partial<InspectionDaysBySection> | null,
+): number {
+  if (typeof s === "string") {
+    return configured?.[s] ?? DEFAULT_INSPECTION_DAYS[s] ?? OVERDUE_DAYS;
+  }
+  const key = "key" in s ? s.key : undefined;
+  if (key && (key === "comunicacao_visual" || key === "materiais")) {
+    return configured?.[key] ?? s.inspectionDays ?? DEFAULT_INSPECTION_DAYS[key];
+  }
+  return s.inspectionDays ?? OVERDUE_DAYS;
+}
 
 /** Redimensiona e comprime a foto no navegador antes do envio (máx. 1920px, JPEG). */
 export async function compressImage(file: File, maxSide = 1920, quality = 0.85): Promise<Blob> {
@@ -108,6 +134,8 @@ export type SectionConfig = {
   condition: boolean;
   /** O estado vem de vistorias periódicas com fotos (como as plotagens), não de edição manual. */
   inspections: boolean;
+  /** Prazo em dias para considerar a vistoria atrasada (padrão: 30; Materiais de MKT: 90). */
+  inspectionDays?: number;
   /** Itens reservados para eventos do calendário (saem do estoque até a confirmação de retorno). */
   reservations: boolean;
   /** Cada item pode ter o seu próprio alerta de "Baixo estoque" (liga/desliga + limite), configurado no cadastro. */
@@ -127,7 +155,7 @@ export const SECTIONS: SectionConfig[] = [
     nameHint: "Caneta personalizada, ecobag, chaveiro…", photoHint: "ou escolha várias de uma vez — o brinde, a embalagem, detalhes",
   },
   {
-    key: "comunicacao_visual", slug: "comunicacao-visual", label: "Comunicação visual", singular: "item", categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, reservations: false,
+    key: "comunicacao_visual", slug: "comunicacao-visual", label: "Comunicação visual", singular: "item", categories: ["lona", "painel_rodoviario"], movements: false, condition: true, inspections: true, inspectionDays: 30, reservations: false,
     eyebrow: "Comunicação visual", headline: ["Lonas e painéis,", "tudo catalogado."], intro: "Cadastre lonas e painéis rodoviários com fotos, medidas e onde estão guardados.",
     nameHint: "Lona fachada Black Friday 6x3 m", photoHint: "ou escolha várias de uma vez — peça completa, detalhes, medidas",
   },
@@ -147,7 +175,7 @@ export const SECTIONS: SectionConfig[] = [
     nameHint: "Furadeira, alicate, marreta, caixa de ferramentas…", photoHint: "ou escolha várias de uma vez — ferramenta, acessórios, maleta",
   },
   {
-    key: "materiais", slug: "materiais", label: "Materiais de MKT", singular: "material", categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: false, reservations: true,
+    key: "materiais", slug: "materiais", label: "Materiais de MKT", singular: "material", categories: ["inflavel", "tenda", "lona", "banner", "display", "outro"], movements: true, condition: true, inspections: true, inspectionDays: 90, reservations: true,
     eyebrow: "Materiais de marketing", headline: ["Infláveis, tendas e lonas,", "tudo à vista."], intro: "Cadastre os materiais de marketing com fotos e saiba o que existe, onde está guardado e em que estado.",
     nameHint: "Inflável boneco 6 m", photoHint: "ou escolha várias de uma vez — material montado, detalhes, embalagem",
   },

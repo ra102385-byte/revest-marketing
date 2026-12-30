@@ -97,6 +97,34 @@ export async function fetchExportDataset(scope: ExportScope, subtab: MaterialSub
   return dataset;
 }
 
+/** Filtra no cliente um ExportDataset completo conforme o escopo e a subaba escolhidos. */
+export function filterExportDataset(
+  fullDataset: ExportDataset,
+  scope: ExportScope,
+  subtab: MaterialSubtab | "all",
+): ExportDataset {
+  if (scope === "all") return fullDataset;
+  if (scope === "calendar") return { calendar: fullDataset.calendar };
+  if (scope === "suppliers") return { suppliers: fullDataset.suppliers };
+  if (subtab === "all") return { materials: fullDataset.materials };
+  if (subtab === "plotagens") {
+    return {
+      materials: {
+        sections: {},
+        ...(fullDataset.materials?.vehicles ? { vehicles: fullDataset.materials.vehicles } : {}),
+      },
+    };
+  }
+  const secKey = subtab as SectionKey;
+  return {
+    materials: {
+      sections: {
+        [secKey]: fullDataset.materials?.sections?.[secKey] ?? [],
+      },
+    },
+  };
+}
+
 /** Executa a importação nos endpoints reais (ou adapter localStorage para Fornecedores). */
 export async function executeImport(params: {
   preview: ImportPreview;

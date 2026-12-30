@@ -351,7 +351,7 @@ export const auditLog = pgTable(
 
 /* ---------- Controle de Frota (visitas). Reaproveita `vehicles`; nenhuma tabela acima muda. ---------- */
 
-/** Hodômetro e disponibilidade de cada veículo. A linha nasce na primeira retirada (ou no ajuste de KM). */
+/** Hodômetro, disponibilidade e visibilidade de cada veículo no Controle de Frota. A linha nasce na primeira retirada, ajuste de KM ou ocultação. */
 export const fleetVehicleState = pgTable("fleet_vehicle_state", {
   vehicleId: integer("vehicle_id")
     .primaryKey()
@@ -360,6 +360,7 @@ export const fleetVehicleState = pgTable("fleet_vehicle_state", {
   /** available | in_use */
   status: text().notNull().default("available"),
   activeTripId: integer("active_trip_id"),
+  hiddenInFleet: boolean("hidden_in_fleet").notNull().default(false),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
